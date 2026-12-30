@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EC4026010000000000000001 /* fixtures in Resources */ = {isa = PBXBuildFile; fileRef = EC4026010000000000000002 /* fixtures */; };
+		EC4026010000000000000003 /* local-behavior.json in Resources */ = {isa = PBXBuildFile; fileRef = EC4026010000000000000004 /* local-behavior.json */; };
 		321A546E2D53808200A3053D /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 321A546D2D53808200A3053D /* Supabase */; };
 		321A54732D539C9800A3053D /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 321A54722D539C9800A3053D /* GoogleSignIn */; };
 		3299258F2F25FC1500A8060D /* AppIconJN.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3299258E2F25FC1500A8060D /* AppIconJN.icon */; };
@@ -73,6 +75,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		EC4026010000000000000002 /* fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fixtures; path = "product/api/echo/v1/fixtures"; sourceTree = SOURCE_ROOT; };
+		EC4026010000000000000004 /* local-behavior.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "local-behavior.json"; path = "product/behavior/echo-ios/local-behavior.json"; sourceTree = SOURCE_ROOT; };
 		321413C02EB488AD004998BD /* DeviceActivity.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = DeviceActivity.framework; path = System/Library/Frameworks/DeviceActivity.framework; sourceTree = SDKROOT; };
 		323C09EB2CC504200094A28A /* justnoiseradio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = justnoiseradio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3299258E2F25FC1500A8060D /* AppIconJN.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIconJN.icon; sourceTree = "<group>"; };
@@ -109,6 +113,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Shared/AccountDeletionDeviceActivityGate.swift,
+				Shared/ScheduledStartUpload.swift,
 				Shared/SharedKeys.swift,
 			);
 			target = 32A08AA92EB6308D00832674 /* JustNoiseFocusMonitor */;
@@ -116,6 +121,8 @@
 		32A08AE62EB799A000832674 /* Exceptions for "justnoiseradio" folder in "JustNoiseWidget" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				"Doto-OFL.txt",
+				Doto.ttf,
 				Features/History/SessionAttributes.swift,
 			);
 			target = 32F603132CD9E1E2000222C5 /* JustNoiseWidget */;
@@ -133,6 +140,20 @@
 				Info.plist,
 			);
 			target = 32F603132CD9E1E2000222C5 /* JustNoiseWidget */;
+		};
+		B5A11D432D42F47A0057C8AB /* Exceptions for "JustNoiseWidget" folder in "justnoiseradioTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				LockScreenActivityView.swift,
+			);
+			target = A10000012F00000100000001 /* justnoiseradioTests */;
+		};
+		B5A11D432D42F47A0057C8AA /* Exceptions for "ShieldConfigurationExtension" folder in "justnoiseradioTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ShieldPresentation.swift,
+			);
+			target = A10000012F00000100000001 /* justnoiseradioTests */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -159,6 +180,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				32D48D352D42F47A0057C8AA /* Exceptions for "ShieldConfigurationExtension" folder in "ShieldConfigurationExtension" target */,
+				B5A11D432D42F47A0057C8AA /* Exceptions for "ShieldConfigurationExtension" folder in "justnoiseradioTests" target */,
 			);
 			path = ShieldConfigurationExtension;
 			sourceTree = "<group>";
@@ -167,6 +189,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				32F6032B2CD9E1E3000222C5 /* Exceptions for "JustNoiseWidget" folder in "JustNoiseWidget" target */,
+				B5A11D432D42F47A0057C8AB /* Exceptions for "JustNoiseWidget" folder in "justnoiseradioTests" target */,
 			);
 			path = JustNoiseWidget;
 			sourceTree = "<group>";
@@ -231,6 +254,8 @@
 				32F603342CD9E237000222C5 /* JustNoiseWidgetExtension.entitlements */,
 				323C09ED2CC504200094A28A /* justnoiseradio */,
 				A10000032F00000100000001 /* justnoiseradioTests */,
+				EC4026010000000000000002 /* fixtures */,
+				EC4026010000000000000004 /* local-behavior.json */,
 				32F603172CD9E1E2000222C5 /* JustNoiseWidget */,
 				32D48D2A2D42F47A0057C8AA /* ShieldConfigurationExtension */,
 				32A08AAC2EB6308D00832674 /* JustNoiseFocusMonitor */,
@@ -482,6 +507,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EC4026010000000000000001 /* fixtures in Resources */,
+				EC4026010000000000000003 /* local-behavior.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -610,7 +637,9 @@
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				ECHO_FLAGS_YES = ECHO_ENABLED;
+				JUSTNOISE_ECHO = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;
@@ -669,6 +698,9 @@
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				ECHO_FLAGS_YES = ECHO_ENABLED;
+				JUSTNOISE_ECHO = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
@@ -677,21 +709,25 @@
 		323C0A102CC504210094A28A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconJN;
+				ASSETCATALOG_COMPILER_APPICON_NAME = JustNoiseB3;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = justnoiseradio/justnoiseradio.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "justnoiseradio/$(JN_ENTITLEMENTS_$(JN_SUGGESTIONS)).entitlements";
+				JN_SUGGESTIONS = YES;
+				JN_ENTITLEMENTS_NO = justnoiseradio;
+				JN_ENTITLEMENTS_YES = SuggestedApps;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = justnoiseradio/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Justnoise;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to control app blocking and unblocking.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "JustNoise uses the microphone so you can record voice journals during or after a session; recordings stay on your device unless you choose to save or share them.";
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
-				INFOPLIST_KEY_NSUserTrackingUsageDescription = "JustNoise asks to use limited tracking so we can give you personalized focus insights — for example, weekly reports on how often you stayed distraction-free.";
+				INFOPLIST_KEY_NSUserTrackingUsageDescription = "Justnoise uses tracking to understand how people use features like Zap and schedules and improve the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -703,7 +739,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -711,7 +747,6 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "CAPTURE_ENABLED $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -721,21 +756,25 @@
 		323C0A112CC504210094A28A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconJN;
+				ASSETCATALOG_COMPILER_APPICON_NAME = JustNoiseB3;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = justnoiseradio/justnoiseradio.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "justnoiseradio/$(JN_ENTITLEMENTS_$(JN_SUGGESTIONS)).entitlements";
+				JN_SUGGESTIONS = YES;
+				JN_ENTITLEMENTS_NO = justnoiseradio;
+				JN_ENTITLEMENTS_YES = SuggestedApps;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = justnoiseradio/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Justnoise;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to control app blocking and unblocking.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "JustNoise uses the microphone so you can record voice journals during or after a session; recordings stay on your device unless you choose to save or share them.";
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
-				INFOPLIST_KEY_NSUserTrackingUsageDescription = "JustNoise asks to use limited tracking so we can give you personalized focus insights — for example, weekly reports on how often you stayed distraction-free.";
+				INFOPLIST_KEY_NSUserTrackingUsageDescription = "Justnoise uses tracking to understand how people use features like Zap and schedules and improve the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -747,7 +786,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -767,7 +806,7 @@
 				CODE_SIGN_ENTITLEMENTS = JustNoiseFocusMonitor/JustNoiseFocusMonitor.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				DEVELOPMENT_TEAM = Z8H8N23UT2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseFocusMonitor/Info.plist;
@@ -779,7 +818,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.JustNoiseFocusMonitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -802,7 +841,7 @@
 				CODE_SIGN_ENTITLEMENTS = JustNoiseFocusMonitor/JustNoiseFocusMonitor.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				DEVELOPMENT_TEAM = Z8H8N23UT2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseFocusMonitor/Info.plist;
@@ -814,7 +853,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.JustNoiseFocusMonitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -837,7 +876,7 @@
 				CODE_SIGN_ENTITLEMENTS = ShieldConfigurationExtension/ShieldConfigurationExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ShieldConfigurationExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ShieldConfigurationExtension;
@@ -849,7 +888,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.ShieldConfigurationExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -870,7 +909,7 @@
 				CODE_SIGN_ENTITLEMENTS = ShieldConfigurationExtension/ShieldConfigurationExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ShieldConfigurationExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ShieldConfigurationExtension;
@@ -882,7 +921,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.ShieldConfigurationExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -904,7 +943,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = JustNoiseWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = JustNoiseWidget;
@@ -915,7 +954,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.JustNoiseWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -936,7 +975,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = JustNoiseWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = JustNoiseWidget;
@@ -947,7 +986,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = stilltschoni.justnoiseradio.JustNoiseWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

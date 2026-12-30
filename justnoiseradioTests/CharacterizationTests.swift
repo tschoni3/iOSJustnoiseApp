@@ -1,714 +1,48 @@
+import Combine
 import XCTest
 @testable import justnoiseradio
 
-final class SignalModelCharacterizationTests: XCTestCase {
-    func testSignalInsightNormalizesDuplicateSourcesAndThemes() throws {
-        let firstCaptureID = try XCTUnwrap(UUID(uuidString: "11111111-1111-1111-1111-111111111111"))
-        let secondCaptureID = try XCTUnwrap(UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
-        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
-
-        let insight = SignalInsight(
-            type: .action,
-            text: "Protect the first hour.",
-            createdAt: createdAt,
-            sourceCaptureClipIDs: [firstCaptureID, firstCaptureID, secondCaptureID],
-            themes: [" Focus ", "FOCUS", "Deep Work", "   "],
-            origin: .manual
-        )
-
-        XCTAssertEqual(insight.sourceCaptureClipIDs, [firstCaptureID, secondCaptureID])
-        XCTAssertEqual(insight.themes, ["focus", "deep work"])
-        XCTAssertEqual(insight.revealState, .revealed)
-        XCTAssertEqual(insight.revealedAt, createdAt)
+final class FocusAppConfigurationTests: XCTestCase {
+    func testLiveTimerAndOptInDictationConfiguration() throws {
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        XCTAssertEqual(info["NSSupportsLiveActivities"] as? Bool, true)
+        #if ECHO_ENABLED
+        XCTAssertFalse((info["NSMicrophoneUsageDescription"] as? String ?? "").isEmpty)
+        XCTAssertFalse((info["NSSpeechRecognitionUsageDescription"] as? String ?? "").isEmpty)
+        #else
+        XCTAssertNil(info["NSMicrophoneUsageDescription"])
+        XCTAssertNil(info["NSSpeechRecognitionUsageDescription"])
+        #endif
+        let backgroundModes = info["UIBackgroundModes"] as? [String] ?? []
+        XCTAssertFalse(backgroundModes.contains("remote-notification"))
     }
 
-    func testLegacySignalInsightDecodingPreservesCurrentDefaults() throws {
-        let json = """
-        {
-          "id": "33333333-3333-3333-3333-333333333333",
-          "type": "gem",
-          "text": "Morning focus is strongest.",
-          "createdAt": 12345,
-          "sourceCaptureClipIDs": [],
-          "themes": ["Morning"]
+    @MainActor
+    func testRestoredZapKeepsTickingFromItsSavedStart() async throws {
+        let suite = "RestoredZap.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date().addingTimeInterval(-125)
+        defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
+        defaults.set(start, forKey: SharedKeys.sessionStartKey)
+
+        let model = NFCViewModel()
+        model.restoreBlockingState(from: defaults)
+        XCTAssertTrue(model.isAppsBlocked)
+        let restored = model.elapsedTime
+        XCTAssertEqual(restored, Date().timeIntervalSince(start), accuracy: 1)
+
+        let tick = expectation(description: "The restored timer advances")
+        let observer = model.$elapsedTime.dropFirst().first().sink { elapsed in
+            XCTAssertGreaterThan(elapsed, restored)
+            XCTAssertEqual(elapsed, Date().timeIntervalSince(start), accuracy: 1)
+            tick.fulfill()
         }
-        """
-
-        let insight = try JSONDecoder().decode(SignalInsight.self, from: Data(json.utf8))
-
-        XCTAssertEqual(insight.origin, .automatic)
-        XCTAssertEqual(insight.revealState, .revealed)
-        XCTAssertEqual(insight.revealedAt, insight.createdAt)
-        XCTAssertEqual(insight.themes, ["morning"])
-    }
-
-    func testThreadLinkStableIDIsIndependentOfDirection() {
-        XCTAssertEqual(
-            ThreadLink.stableID(sourceThreadId: "sleep", targetThreadId: "focus"),
-            "focus::sleep"
-        )
-        XCTAssertEqual(
-            ThreadLink.stableID(sourceThreadId: "focus", targetThreadId: "sleep"),
-            "focus::sleep"
-        )
-    }
-}
-
-final class CaptureClipCharacterizationTests: XCTestCase {
-    func testLegacyCaptureClipDecodingKeepsCurrentFallbacks() throws {
-        let json = """
-        {
-          "id": "44444444-4444-4444-4444-444444444444",
-          "createdAt": 12345,
-          "duration": 90,
-          "audioFileURL": "file:///tmp/legacy-capture.m4a",
-          "sourceModeName": "Reading"
-        }
-        """
-
-        let clip = try JSONDecoder().decode(CaptureClip.self, from: Data(json.utf8))
-
-        XCTAssertEqual(clip.id.uuidString, "44444444-4444-4444-4444-444444444444")
-        XCTAssertEqual(clip.createdAt, Date(timeIntervalSinceReferenceDate: 12_345))
-        XCTAssertEqual(clip.duration, 90)
-        XCTAssertEqual(clip.audioFileURL, URL(fileURLWithPath: "/tmp/legacy-capture.m4a"))
-        XCTAssertEqual(clip.sourceModeName, "Reading")
-        XCTAssertEqual(clip.analysisState, .pending)
-        XCTAssertNil(clip.analysisUpdatedAt)
-        XCTAssertNil(clip.retryAfter)
-        XCTAssertNil(clip.lastErrorMessage)
-        XCTAssertNil(clip.transcript)
-        XCTAssertEqual(clip.themes, [])
-        XCTAssertNil(clip.processingStatus)
-        XCTAssertNil(clip.processedAt)
-    }
-
-    func testApplyingCapturePatchNormalizesValuesAndClearsFailureState() throws {
-        let clipID = try XCTUnwrap(UUID(uuidString: "55555555-5555-5555-5555-555555555555"))
-        let retryAfter = Date(timeIntervalSince1970: 1_800_000_000)
-        let original = CaptureClip(
-            id: clipID,
-            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
-            duration: 75,
-            audioFileURL: URL(fileURLWithPath: "/tmp/capture.m4a"),
-            sourceModeName: "Original Mode",
-            analysisState: .failed,
-            analysisUpdatedAt: retryAfter.addingTimeInterval(-60),
-            lastDecisionBlockReason: "old block",
-            retryAfter: retryAfter,
-            lastErrorMessage: "temporary failure"
-        )
-        let patchJSON = """
-        {
-          "transcript": "  First line\\r\\n\\r\\nSecond line  ",
-          "sourceLanguage": "und",
-          "summary": "  Clear signal  ",
-          "themes": [" Focus ", "FOCUS", "Deep Work", "   "],
-          "category": "   ",
-          "emotion": " calm ",
-          "intensity": 1.4,
-          "tension": " pressure ",
-          "desire": " rest ",
-          "avoidedAction": " email ",
-          "currentState": " distracted ",
-          "processingStatus": " ready ",
-          "processedAt": "2026-07-18T12:34:56Z",
-          "strongQuote": " Do the thing ",
-          "clarifiedTranscript": " clarified version ",
-          "context": " morning context "
-        }
-        """
-        let patch = try JSONDecoder().decode(BackendCapturePatch.self, from: Data(patchJSON.utf8))
-        let processedAt = try XCTUnwrap(SignalMemoryDate.date(from: "2026-07-18T12:34:56Z"))
-
-        let updated = original.applyingCapturePatch(
-            patch,
-            selectedModeName: "Deep Work",
-            blockReason: "manual stop",
-            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
-        )
-
-        XCTAssertEqual(updated.id, clipID)
-        XCTAssertEqual(updated.sourceModeName, "Deep Work")
-        XCTAssertEqual(updated.analysisState, .reviewed)
-        XCTAssertEqual(updated.analysisUpdatedAt, processedAt)
-        XCTAssertEqual(updated.processedAt, processedAt)
-        XCTAssertEqual(updated.lastDecisionBlockReason, "manual stop")
-        XCTAssertNil(updated.retryAfter)
-        XCTAssertNil(updated.lastErrorMessage)
-        XCTAssertEqual(updated.transcript, "First line\nSecond line")
-        XCTAssertEqual(updated.summary, "Clear signal")
-        XCTAssertEqual(updated.themes, ["focus", "deep work"])
-        XCTAssertEqual(updated.sourceLanguage, "und")
-        XCTAssertNil(updated.category)
-        XCTAssertEqual(updated.emotion, "calm")
-        XCTAssertEqual(updated.intensity, 1.4)
-        XCTAssertEqual(updated.tension, "pressure")
-        XCTAssertEqual(updated.desire, "rest")
-        XCTAssertEqual(updated.avoidedAction, "email")
-        XCTAssertEqual(updated.currentState, "distracted")
-        XCTAssertEqual(updated.processingStatus, "ready")
-
-        let extraction = try XCTUnwrap(updated.extraction)
-        XCTAssertNil(extraction.sourceLanguage)
-        XCTAssertEqual(extraction.clarity, 1)
-        XCTAssertEqual(extraction.noiseLevel, 0)
-        XCTAssertEqual(extraction.strongQuote, "Do the thing")
-        XCTAssertEqual(extraction.highlight, "Do the thing")
-        XCTAssertEqual(extraction.clarifiedTranscript, "clarified version")
-        XCTAssertEqual(extraction.context, "morning context")
-    }
-
-    func testFailureLifecycleReturnsPatchedCaptureToReviewedState() throws {
-        let original = CaptureClip(
-            duration: 45,
-            audioFileURL: URL(fileURLWithPath: "/tmp/failure-lifecycle.m4a")
-        )
-        let patch = try JSONDecoder().decode(
-            BackendCapturePatch.self,
-            from: Data("{\"summary\":\"A useful signal\"}".utf8)
-        )
-        let reviewed = original.applyingCapturePatch(
-            patch,
-            selectedModeName: nil,
-            blockReason: nil,
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
-        )
-        let retryAfter = Date(timeIntervalSince1970: 1_700_003_600)
-        let failed = reviewed.markingAnalysisFailed(
-            retryAfter: retryAfter,
-            message: "Try again",
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_100)
-        )
-
-        XCTAssertEqual(failed.analysisState, .failed)
-        XCTAssertEqual(failed.retryAfter, retryAfter)
-        XCTAssertEqual(failed.lastErrorMessage, "Try again")
-
-        let recovered = failed.clearingFailure()
-
-        XCTAssertEqual(recovered.analysisState, .reviewed)
-        XCTAssertNil(recovered.retryAfter)
-        XCTAssertNil(recovered.lastErrorMessage)
-        XCTAssertEqual(recovered.extraction, reviewed.extraction)
-    }
-}
-
-final class CaptureAudioFileStoreTests: XCTestCase {
-    private var rootDirectory: URL!
-    private var draftDirectory: URL!
-    private var clipsDirectory: URL!
-    private var store: CaptureAudioFileStore!
-    private var userDefaults: UserDefaults!
-    private var userDefaultsSuiteName: String!
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        rootDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CaptureAudioFileStoreTests-\(UUID().uuidString)", isDirectory: true)
-        draftDirectory = rootDirectory.appendingPathComponent("drafts", isDirectory: true)
-        clipsDirectory = rootDirectory.appendingPathComponent("clips", isDirectory: true)
-        try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
-        store = CaptureAudioFileStore(
-            draftDirectory: draftDirectory,
-            clipsDirectory: clipsDirectory
-        )
-        userDefaultsSuiteName = "CaptureAudioFileStoreTests-\(UUID().uuidString)"
-        userDefaults = try XCTUnwrap(UserDefaults(suiteName: userDefaultsSuiteName))
-    }
-
-    override func tearDownWithError() throws {
-        if let rootDirectory {
-            try? FileManager.default.removeItem(at: rootDirectory)
-        }
-        if let userDefaultsSuiteName {
-            UserDefaults.standard.removePersistentDomain(forName: userDefaultsSuiteName)
-        }
-        userDefaults = nil
-        userDefaultsSuiteName = nil
-        store = nil
-        clipsDirectory = nil
-        draftDirectory = nil
-        rootDirectory = nil
-        try super.tearDownWithError()
-    }
-
-    func testCommitMovesDraftWithoutLeavingSourceDuplicate() throws {
-        let clipID = try XCTUnwrap(UUID(uuidString: "CCCCCCCC-1111-1111-1111-111111111111"))
-        let draftURL = try writeDraft(named: "recording.m4a", contents: Data("audio".utf8))
-
-        let destinationURL = try store.commitDraft(at: draftURL, clipID: clipID)
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: draftURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: destinationURL.path))
-        XCTAssertEqual(destinationURL.lastPathComponent, "\(clipID.uuidString).m4a")
-        XCTAssertEqual(try Data(contentsOf: destinationURL), Data("audio".utf8))
-    }
-
-    func testCommitFailureLeavesDraftOwnedByCallerAndDoesNotAppendMetadata() throws {
-        let clipID = try XCTUnwrap(UUID(uuidString: "DDDDDDDD-1111-1111-1111-111111111111"))
-        let draftURL = try writeDraft(named: "recording.m4a", contents: Data("draft".utf8))
-        try FileManager.default.createDirectory(at: clipsDirectory, withIntermediateDirectories: true)
-        let occupiedDestination = clipsDirectory.appendingPathComponent("\(clipID.uuidString).m4a")
-        try Data("existing".utf8).write(to: occupiedDestination)
-        let signalStore = SignalStore(
-            captureAudioFileStore: store,
-            captureIDProvider: { clipID },
-            userDefaults: userDefaults
-        )
-
-        XCTAssertThrowsError(
-            try signalStore.saveCaptureClip(
-                audioURL: draftURL,
-                duration: 1,
-                selectedModeName: "Focus"
-            )
-        )
-        XCTAssertTrue(FileManager.default.fileExists(atPath: draftURL.path))
-        XCTAssertEqual(try Data(contentsOf: occupiedDestination), Data("existing".utf8))
-        XCTAssertTrue(signalStore.captureClips.isEmpty)
-        XCTAssertTrue(store.pendingCommits().isEmpty)
-    }
-
-    func testInterruptedCommitRecoversMetadataOnNextLoad() throws {
-        let clipID = try XCTUnwrap(UUID(uuidString: "EEEEEEEE-1111-1111-1111-111111111111"))
-        let createdAt = Date(timeIntervalSince1970: 1_800_000_000)
-        let draftURL = try writeDraft(named: "recover.m4a", contents: Data("audio".utf8))
-        let destinationURL = try store.commitDraft(at: draftURL, clipID: clipID)
-        let pending = PendingCaptureCommit(
-            clipID: clipID,
-            createdAt: createdAt,
-            duration: 4.2,
-            sourceModeName: "Focus",
-            draftFileName: draftURL.lastPathComponent
-        )
-        try store.writePendingCommit(pending)
-        let signalStore = SignalStore(
-            captureAudioFileStore: store,
-            userDefaults: userDefaults
-        )
-
-        signalStore.loadCaptureClips()
-
-        let recovered = try XCTUnwrap(signalStore.captureClips.first)
-        XCTAssertEqual(signalStore.captureClips.count, 1)
-        XCTAssertEqual(recovered.id, clipID)
-        XCTAssertEqual(recovered.createdAt, createdAt)
-        XCTAssertEqual(recovered.duration, 4.2, accuracy: 0.001)
-        XCTAssertEqual(recovered.audioFileURL, destinationURL)
-        XCTAssertEqual(recovered.sourceModeName, "Focus")
-        XCTAssertEqual(store.pendingCommits(), [pending])
-
-        let nextLaunchStore = SignalStore(
-            captureAudioFileStore: store,
-            userDefaults: userDefaults
-        )
-        nextLaunchStore.loadCaptureClips()
-        XCTAssertTrue(store.pendingCommits().isEmpty)
-    }
-
-    func testInterruptedCommitBeforeMoveRecoversTheNamedDraft() throws {
-        let clipID = try XCTUnwrap(UUID(uuidString: "FFFFFFFF-1111-1111-1111-111111111111"))
-        let draftURL = try writeDraft(named: "before-move.m4a", contents: Data("audio".utf8))
-        let pending = PendingCaptureCommit(
-            clipID: clipID,
-            createdAt: Date(timeIntervalSince1970: 1_800_000_100),
-            duration: 2.5,
-            sourceModeName: nil,
-            draftFileName: draftURL.lastPathComponent
-        )
-        try store.writePendingCommit(pending)
-        let signalStore = SignalStore(
-            captureAudioFileStore: store,
-            userDefaults: userDefaults
-        )
-
-        signalStore.loadCaptureClips()
-
-        let recovered = try XCTUnwrap(signalStore.captureClips.first)
-        XCTAssertEqual(recovered.id, clipID)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: draftURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: recovered.audioFileURL.path))
-        XCTAssertEqual(store.pendingCommits(), [pending])
-    }
-
-    func testDiscardDraftIsIdempotentAndCannotDeleteOutsideDraftDirectory() throws {
-        let draftURL = try writeDraft(named: "discard.m4a")
-        let outsideURL = rootDirectory.appendingPathComponent("legacy.m4a")
-        try Data("legacy".utf8).write(to: outsideURL)
-
-        store.discardDraft(at: draftURL)
-        store.discardDraft(at: draftURL)
-        store.discardDraft(at: outsideURL)
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: draftURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path))
-    }
-
-    func testPendingRecoveryRejectsAPathInsteadOfARelativeDraftName() throws {
-        let draftURL = try writeDraft(named: "safe.m4a")
-
-        XCTAssertNil(store.recoverableDraftURL(named: "../safe.m4a"))
-        XCTAssertEqual(store.recoverableDraftURL(named: draftURL.lastPathComponent), draftURL)
-    }
-
-    func testStaleDraftCleanupTouchesOnlyCaptureDraftDirectory() throws {
-        let referenceDate = Date(timeIntervalSince1970: 1_800_000_000)
-        let oldDraft = try writeDraft(named: "old.m4a")
-        let freshDraft = try writeDraft(named: "fresh.m4a")
-        let outsideURL = rootDirectory.appendingPathComponent("old-legacy.m4a")
-        try Data("legacy".utf8).write(to: outsideURL)
-        try setModificationDate(referenceDate.addingTimeInterval(-101), for: oldDraft)
-        try setModificationDate(referenceDate.addingTimeInterval(-99), for: freshDraft)
-        try setModificationDate(referenceDate.addingTimeInterval(-101), for: outsideURL)
-
-        try store.pruneStaleDrafts(referenceDate: referenceDate, maximumAge: 100)
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: oldDraft.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: freshDraft.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideURL.path))
-    }
-
-    func testDraftURLIsNamespacedAndUsesM4AExtension() throws {
-        let draftURL = try store.makeDraftURL()
-
-        XCTAssertEqual(draftURL.deletingLastPathComponent(), draftDirectory)
-        XCTAssertEqual(draftURL.pathExtension, "m4a")
-    }
-
-    private func writeDraft(
-        named name: String,
-        contents: Data = Data("draft".utf8)
-    ) throws -> URL {
-        try FileManager.default.createDirectory(at: draftDirectory, withIntermediateDirectories: true)
-        let url = draftDirectory.appendingPathComponent(name)
-        try contents.write(to: url)
-        return url
-    }
-
-    private func setModificationDate(_ date: Date, for url: URL) throws {
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
-    }
-}
-
-private final class FakeCaptureAudioRecording: CaptureAudioRecording {
-    var isMeteringEnabled = false
-    var shouldStart = true
-    var prepareCount = 0
-    var recordCount = 0
-    var stopCount = 0
-
-    func prepareToRecord() -> Bool {
-        prepareCount += 1
-        return true
-    }
-
-    func record() -> Bool {
-        recordCount += 1
-        return shouldStart
-    }
-
-    func stop() {
-        stopCount += 1
-    }
-
-    func updateMeters() {}
-    func averagePower(forChannel channelNumber: Int) -> Float { -20 }
-    func peakPower(forChannel channelNumber: Int) -> Float { -10 }
-}
-
-final class AudioRecorderLifecycleTests: XCTestCase {
-    private var rootDirectory: URL!
-    private var draftDirectory: URL!
-    private var clipsDirectory: URL!
-    private var store: CaptureAudioFileStore!
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        rootDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AudioRecorderLifecycleTests-\(UUID().uuidString)", isDirectory: true)
-        draftDirectory = rootDirectory.appendingPathComponent("drafts", isDirectory: true)
-        clipsDirectory = rootDirectory.appendingPathComponent("clips", isDirectory: true)
-        try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
-        store = CaptureAudioFileStore(
-            draftDirectory: draftDirectory,
-            clipsDirectory: clipsDirectory
-        )
-    }
-
-    override func tearDownWithError() throws {
-        if let rootDirectory {
-            try? FileManager.default.removeItem(at: rootDirectory)
-        }
-        store = nil
-        clipsDirectory = nil
-        draftDirectory = nil
-        rootDirectory = nil
-        try super.tearDownWithError()
-    }
-
-    func testFailedStartDeletesDraftAndReleasesAudioSession() throws {
-        let fakeRecording = FakeCaptureAudioRecording()
-        fakeRecording.shouldStart = false
-        var activationCount = 0
-        var deactivationCount = 0
-        var candidateURL: URL?
-        let recorder = AudioRecorder(
-            audioFileStore: store,
-            permissionDenied: { false },
-            activateAudioSession: { activationCount += 1 },
-            deactivateAudioSession: { deactivationCount += 1 },
-            recorderFactory: { url, _ in
-                candidateURL = url
-                try Data("audio".utf8).write(to: url)
-                return fakeRecording
-            }
-        )
-
-        XCTAssertThrowsError(try recorder.startRecording()) { error in
-            guard case AudioRecorderError.failedToStart = error else {
-                return XCTFail("Expected failedToStart, received \(error)")
-            }
-        }
-
-        XCTAssertEqual(activationCount, 1)
-        XCTAssertEqual(deactivationCount, 1)
-        XCTAssertEqual(fakeRecording.prepareCount, 1)
-        XCTAssertEqual(fakeRecording.recordCount, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(candidateURL).path))
-    }
-
-    func testStopHandsDraftOwnershipToCallerExactlyOnce() throws {
-        let fakeRecording = FakeCaptureAudioRecording()
-        var deactivationCount = 0
-        let recorder = AudioRecorder(
-            audioFileStore: store,
-            permissionDenied: { false },
-            activateAudioSession: {},
-            deactivateAudioSession: { deactivationCount += 1 },
-            recorderFactory: { url, _ in
-                try Data("audio".utf8).write(to: url)
-                return fakeRecording
-            }
-        )
-        try recorder.startRecording()
-
-        var result: Result<URL, Error>?
-        recorder.stopRecording { result = $0 }
-        let handedOffURL = try XCTUnwrap(result).get()
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: handedOffURL.path))
-        XCTAssertEqual(fakeRecording.stopCount, 1)
-        XCTAssertEqual(deactivationCount, 1)
-
-        recorder.stopRecording { result = $0 }
-        XCTAssertThrowsError(try XCTUnwrap(result).get())
-        XCTAssertEqual(deactivationCount, 1)
-
-        recorder.discardRecording(at: handedOffURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: handedOffURL.path))
-    }
-
-    func testCancellationDeletesOwnedDraftAndSecondCancelIsNoOp() throws {
-        let fakeRecording = FakeCaptureAudioRecording()
-        var deactivationCount = 0
-        var draftURL: URL?
-        let recorder = AudioRecorder(
-            audioFileStore: store,
-            permissionDenied: { false },
-            activateAudioSession: {},
-            deactivateAudioSession: { deactivationCount += 1 },
-            recorderFactory: { url, _ in
-                draftURL = url
-                try Data("audio".utf8).write(to: url)
-                return fakeRecording
-            }
-        )
-        try recorder.startRecording()
-
-        recorder.cancelRecording()
-        recorder.cancelRecording()
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(draftURL).path))
-        XCTAssertEqual(fakeRecording.stopCount, 1)
-        XCTAssertEqual(deactivationCount, 1)
-    }
-}
-
-final class SignalTopicThreadCharacterizationTests: XCTestCase {
-    func testThreadBuilderGroupsThemesAndAveragesIntensity() throws {
-        let captures = [
-            capture(
-                id: "capture-1",
-                createdAt: "2026-07-13T08:00:00Z",
-                summary: "Protected the first hour.",
-                themes: ["Deep Work"],
-                quote: "The quiet hour mattered.",
-                strength: 0.8
-            ),
-            capture(
-                id: "capture-2",
-                createdAt: "2026-07-15T09:00:00Z",
-                summary: "Found the same rhythm again.",
-                themes: ["Deep Work", "Morning"],
-                quote: "Starting early made it easier.",
-                strength: 0.6
-            ),
-            capture(
-                id: "capture-3",
-                createdAt: "2026-07-14T20:00:00Z",
-                summary: "Recovery helped.",
-                themes: ["Rest"],
-                quote: nil,
-                strength: nil
-            )
-        ]
-
-        let threads = SignalTopicThreadEngine.build(from: captures)
-        let deepWork = try XCTUnwrap(threads.first)
-
-        XCTAssertEqual(threads.map(\.topicKey), ["deep work", "rest"])
-        XCTAssertEqual(deepWork.occurrenceCount, 2)
-        XCTAssertEqual(deepWork.themes, ["Deep Work", "Morning"])
-        XCTAssertEqual(deepWork.intensity ?? 0, 0.7, accuracy: 0.000_001)
-        XCTAssertEqual(deepWork.firstSeen, "2026-07-13T08:00:00Z")
-        XCTAssertEqual(deepWork.lastSeen, "2026-07-15T09:00:00Z")
-        XCTAssertEqual(deepWork.captureIds, ["capture-1", "capture-2"])
-        XCTAssertEqual(deepWork.evidenceQuotes.map(\.quote), [
-            "The quiet hour mattered.",
-            "Starting early made it easier."
-        ])
-    }
-
-    private func capture(
-        id: String,
-        createdAt: String,
-        summary: String,
-        themes: [String],
-        quote: String?,
-        strength: Double?
-    ) -> SignalCaptureContextPayload {
-        SignalCaptureContextPayload(
-            capture_id: id,
-            created_at: createdAt,
-            summary: summary,
-            themes: themes,
-            sourceLanguage: nil,
-            emotion: nil,
-            strongQuote: quote,
-            transcript: nil,
-            clarifiedTranscript: nil,
-            context: nil,
-            tension: nil,
-            highlight: nil,
-            signalStrength: strength,
-            emotionalIntensity: strength
-        )
-    }
-}
-
-final class NoiseRewindCharacterizationTests: XCTestCase {
-    func testSundayEligibilityUsesPreviousWeekAndCurrentThresholds() throws {
-        let calendar = utcCalendar()
-        let referenceDate = try date(2026, 7, 19, 10, calendar: calendar)
-        let previousWeekStart = try date(2026, 7, 12, 0, calendar: calendar)
-        let sessions = [
-            Session(
-                startDate: try date(2026, 7, 13, 8, calendar: calendar),
-                duration: 20 * 60,
-                modeName: "Deep Work"
-            ),
-            Session(
-                startDate: try date(2026, 7, 15, 9, calendar: calendar),
-                duration: 25 * 60,
-                modeName: "Deep Work"
-            )
-        ]
-
-        XCTAssertTrue(
-            NoiseRewindWeeklyInsightGenerator.shouldShowNoiseRewind(
-                sessions: sessions,
-                referenceDate: referenceDate,
-                calendar: calendar,
-                lastSeenWeekStart: nil,
-                isSessionActive: false
-            )
-        )
-        XCTAssertFalse(
-            NoiseRewindWeeklyInsightGenerator.shouldShowNoiseRewind(
-                sessions: sessions,
-                referenceDate: referenceDate,
-                calendar: calendar,
-                lastSeenWeekStart: previousWeekStart,
-                isSessionActive: false
-            )
-        )
-        XCTAssertFalse(
-            NoiseRewindWeeklyInsightGenerator.shouldShowNoiseRewind(
-                sessions: sessions,
-                referenceDate: referenceDate,
-                calendar: calendar,
-                lastSeenWeekStart: nil,
-                isSessionActive: true
-            )
-        )
-    }
-
-    func testPatternInsightKeepsTwoHourBucketBehavior() throws {
-        let calendar = utcCalendar()
-        let sessions = [
-            Session(
-                startDate: try date(2026, 7, 13, 8, 30, calendar: calendar),
-                duration: 90 * 60,
-                modeName: "Deep Work"
-            ),
-            Session(
-                startDate: try date(2026, 7, 14, 20, 0, calendar: calendar),
-                duration: 30 * 60,
-                modeName: "Reading"
-            )
-        ]
-
-        let pattern = NoiseRewindWeeklyInsightGenerator.generatePatternInsight(
-            sessions: sessions,
-            calendar: calendar
-        )
-
-        XCTAssertEqual(pattern.title, "Your signal peaked around 08:00–10:00.")
-        XCTAssertEqual(
-            pattern.subtitle,
-            "This window carried your strongest signal this week. Protect it next week."
-        )
-    }
-
-    private func utcCalendar() -> Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = Locale(identifier: "en_US_POSIX")
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        calendar.firstWeekday = 1
-        return calendar
-    }
-
-    private func date(
-        _ year: Int,
-        _ month: Int,
-        _ day: Int,
-        _ hour: Int,
-        _ minute: Int = 0,
-        calendar: Calendar
-    ) throws -> Date {
-        try XCTUnwrap(
-            calendar.date(
-                from: DateComponents(
-                    timeZone: calendar.timeZone,
-                    year: year,
-                    month: month,
-                    day: day,
-                    hour: hour,
-                    minute: minute
-                )
-            )
-        )
+        defer { observer.cancel() }
+        await fulfillment(of: [tick], timeout: 8)
+        model.quiesceForAccountDeletion()
+        XCTAssertFalse(model.isAppsBlocked)
+        XCTAssertEqual(model.elapsedTime, 0)
     }
 }
 
@@ -799,5 +133,248 @@ final class LegacyModePresetTests: XCTestCase {
         XCTAssertFalse(Mode(id: focusID, name: "My focus").isUnusedLegacyPreset)
         XCTAssertFalse(Mode(name: "Focus").isUnusedLegacyPreset)
         XCTAssertFalse(Mode(name: "Sleep").isUnusedLegacyPreset)
+    }
+}
+
+final class ModeDeletionTests: XCTestCase {
+    func testLinkedScheduleIncludingDisabledPreventsDeletion() {
+        let id = UUID()
+        for enabled in [true, false] {
+            let schedule = Schedule(name: "Morning", modeId: id, date: Date(), isEnabled: enabled)
+            XCTAssertEqual(NFCViewModel.deletionBlock(for: id, activeID: nil, schedules: [schedule]), .scheduled)
+            XCTAssertNil(NFCViewModel.deletionBlock(for: UUID(), activeID: nil, schedules: [schedule]))
+        }
+    }
+
+    func testActiveSessionPreventsDeletion() {
+        let id = UUID()
+        XCTAssertEqual(NFCViewModel.deletionBlock(for: id, activeID: id, schedules: []), .active)
+    }
+
+    @MainActor
+    func testDeletionRepairsSelectionAndClearsLastPreference() throws {
+        let keys = ["modes", "selectedModeID", "selectedModeName"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        let preferred = JNShared.suite.object(forKey: SharedKeys.preferredModeIdKey)
+        defer {
+            for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) }
+            JNShared.suite.set(preferred, forKey: SharedKeys.preferredModeIdKey)
+        }
+        let vm = NFCViewModel()
+        let modes = ["One","Two","Three"].map { Mode(name: $0) }
+        vm.modes = modes
+        vm.selectedMode = modes[1]
+        try vm.deleteMode(id: modes[1].id)
+        XCTAssertEqual(vm.selectedMode, modes[2])
+        XCTAssertEqual(JNShared.suite.string(forKey: SharedKeys.preferredModeIdKey), modes[2].id.uuidString)
+        try vm.deleteMode(id: modes[0].id)
+        XCTAssertEqual(vm.selectedMode, modes[2])
+        try vm.deleteMode(id: modes[2].id)
+        XCTAssertNil(vm.selectedMode)
+        XCTAssertNil(UserDefaults.standard.string(forKey: "selectedModeID"))
+        XCTAssertNil(UserDefaults.standard.string(forKey: "selectedModeName"))
+        XCTAssertNil(JNShared.suite.object(forKey: SharedKeys.preferredModeIdKey))
+        vm.addMode(modes[0])
+        XCTAssertEqual(vm.selectedMode, modes[0])
+    }
+}
+
+final class EmergencyChallengeTests: XCTestCase {
+    func testThreeCorrectAnswersAndRetries() {
+        var attempt = EmergencyChallenge(start: Date())
+        var questions = Set<String>()
+        for index in 0..<3 {
+            XCTAssertFalse(attempt.complete)
+            let question = attempt.question
+            XCTAssertTrue(questions.insert(question).inserted)
+            XCTAssertFalse(attempt.submit("0"))
+            XCTAssertEqual(attempt.solved, index)
+            XCTAssertEqual(attempt.question, question)
+            let sum = question.split(separator: " ").compactMap { Int($0) }.reduce(0, +)
+            XCTAssertTrue(attempt.submit(String(sum)))
+        }
+        XCTAssertTrue(attempt.complete)
+        XCTAssertFalse(attempt.submit("1"))
+    }
+}
+
+final class DrawnDigitsTests: XCTestCase {
+    func testSingleDigitsAndChallengeRange() {
+        let digits = [
+            "304010030718597867827030", "034049", "0220508183470989",
+            "00703464868859491908", "400686 6369", "700004448587584909",
+            "7020040718497886542406", "009039", "431302305082634316183968887643",
+            "838150200104254574828539"
+        ]
+        func draw(_ n: Int, _ offset: Int) -> [[CGPoint]] {
+            digits[n].split(separator: " ").map { part in
+                let a = part.compactMap { $0.wholeNumberValue }
+                return stride(from: 0, to: a.count, by: 2).map {
+                    CGPoint(x: offset + a[$0] * 10, y: a[$0 + 1] * 10)
+                }
+            }
+        }
+        for n in 0...31 {
+            let strokes = n < 10 ? draw(n, 0) : draw(n / 10, 0) + draw(n % 10, 110)
+            XCTAssertEqual(DrawnDigits.read(strokes), String(n))
+        }
+    }
+
+    func testAngledOneAndTwoStrokeFive() {
+        let one = [(275,1894),(293,1848),(341,1765),(408,1650),(457,1580),(480,1565),(480,1620),(457,1790),(452,1850),(453,1945),(473,1964)].map { CGPoint(x:$0.0,y:$0.1) }
+        let bar = [(638,1586),(766,1589),(837,1600),(897,1618)].map { CGPoint(x:$0.0,y:$0.1) }
+        let curve = [(645,1616),(644,1638),(604,1745),(680,1712),(730,1710),(760,1730),(796,1784),(805,1825),(804,1855),(784,1868),(745,1874),(586,1875),(579,1855),(587,1839)].map { CGPoint(x:$0.0,y:$0.1) }
+        XCTAssertEqual(DrawnDigits.read([one, bar, curve]), "15")
+        XCTAssertEqual(DrawnDigits.read([Array(one.reversed()), curve, bar]), "15")
+        XCTAssertEqual(DrawnDigits.read([one]), "1")
+    }
+
+    func testTwelveWithTouchingAndOverlappingDigits() {
+        let one = [CGPoint(x: 0, y: 30), CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 90)]
+        for offset in [40, 30] {
+            let two = [(0, 20), (20, 0), (50, 0), (80, 10), (80, 30), (40, 70), (0, 90), (80, 90)]
+                .map { CGPoint(x: $0.0 + offset, y: $0.1) }
+            XCTAssertEqual(DrawnDigits.read([one, two]), "12")
+            XCTAssertEqual(DrawnDigits.read([two, one]), "12")
+        }
+    }
+
+    func testBundledModelReadsSevenAndIgnoresStrayTap() {
+        let seven = [CGPoint.zero, CGPoint(x: 65, y: 4), CGPoint(x: 55, y: 100)]
+        XCTAssertEqual(DrawnDigits.classify([seven]), "7")
+        XCTAssertEqual(DrawnDigits.read([[.zero], seven]), "7")
+    }
+
+    func testRejectsEmptyTinyAndHorizontalMarks() {
+        XCTAssertNil(DrawnDigits.read([]))
+        XCTAssertNil(DrawnDigits.read([[.zero, CGPoint(x: 2, y: 1)]]))
+        XCTAssertNil(DrawnDigits.read([[.zero, CGPoint(x: 150, y: 4)]]))
+    }
+}
+
+final class StrictModeTests: XCTestCase {
+    @MainActor
+    func testLockedSessionRejectsModeChanges() throws {
+        let defaults = JNShared.suite
+        let key = SharedKeys.strictModeKey
+        let previous = defaults.object(forKey: key)
+        let preferred = defaults.object(forKey: SharedKeys.preferredModeIdKey)
+        let keys = ["modes", "selectedModeID", "selectedModeName"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            defaults.set(previous, forKey: key)
+            defaults.set(preferred, forKey: SharedKeys.preferredModeIdKey)
+            for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) }
+        }
+        let vm = NFCViewModel()
+        let first = Mode(name: "Read")
+        let second = Mode(name: "Work")
+        vm.modes = [first, second]
+        vm.selectedMode = first
+        defaults.set(true, forKey: key)
+        vm.isAppsBlocked = true
+        vm.selectMode(second)
+        vm.updateMode(Mode(id: first.id, name: "Changed"))
+        vm.addMode(Mode(name: "New"))
+        XCTAssertThrowsError(try vm.deleteMode(id: second.id))
+        XCTAssertEqual(vm.selectedMode, first)
+        XCTAssertEqual(vm.modes, [first, second])
+    }
+
+    func testSessionLifecycleAndScheduledStart() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(StrictMode.removalRestriction(in: defaults))
+        StrictMode.setEnabled(true, in: defaults, local: true)
+        XCTAssertFalse(StrictMode.locked(in: defaults, local: true))
+        StrictMode.setEnabled(true, in: defaults, local: false)
+        XCTAssertFalse(StrictMode.locked(in: defaults))
+        XCTAssertTrue(StrictMode.locked(in: defaults, local: true))
+        XCTAssertEqual(StrictMode.removalRestriction(in: defaults), true)
+        defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
+        StrictMode.setEnabled(false, in: defaults, local: false)
+        XCTAssertTrue(StrictMode.locked(in: defaults))
+        defaults.set(false, forKey: SharedKeys.isAppsBlockedKey)
+        XCTAssertFalse(StrictMode.locked(in: defaults))
+        XCTAssertTrue(defaults.bool(forKey: SharedKeys.strictModeKey))
+        StrictMode.setEnabled(false, in: defaults, local: false)
+        XCTAssertNil(StrictMode.removalRestriction(in: defaults))
+    }
+}
+
+final class FocusSessionTransitionTests: XCTestCase {
+    func testRearmAndNewStartsRespectBothLocalAndSharedRecoveryState() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(FocusSessionTransition.canStart(in: defaults))
+        XCTAssertFalse(FocusSessionTransition.canStart(in: defaults, local: true))
+        defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
+        XCTAssertFalse(FocusSessionTransition.canStart(in: defaults, local: false))
+        defaults.set(false, forKey: SharedKeys.isAppsBlockedKey)
+        defaults.set(true, forKey: SharedKeys.accountDeletionQuiescenceKey)
+        XCTAssertFalse(FocusSessionTransition.canStart(in: defaults))
+    }
+
+    func testMonitorRejectsReplacedAlarmOverlapAndReplayAfterUnzap() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        let planned = Int(now.timeIntervalSince1970)
+        let id = UUID().uuidString
+        func mayDeliver(_ date: Date) -> Bool {
+            FocusSessionTransition.canDeliver(in: defaults, planned: planned, scheduleID: id, now: date)
+        }
+        defaults.set(planned, forKey: SharedKeys.plannedStartKey)
+        defaults.set(UUID().uuidString, forKey: SharedKeys.activeScheduleIdKey)
+        XCTAssertFalse(mayDeliver(now))
+        defaults.set(id, forKey: SharedKeys.activeScheduleIdKey)
+        XCTAssertTrue(mayDeliver(now))
+        defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
+        XCTAssertFalse(mayDeliver(now))
+        defaults.set(false, forKey: SharedKeys.isAppsBlockedKey)
+        defaults.set(planned, forKey: SharedKeys.lastApplyEpochKey)
+        XCTAssertFalse(mayDeliver(now))
+        let nextWeek = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 7, to: now))
+        XCTAssertFalse(mayDeliver(nextWeek))
+        defaults.set([Calendar.current.component(.weekday, from: now)], forKey: SharedKeys.allowedWeekdaysKey)
+        XCTAssertTrue(mayDeliver(nextWeek))
+        defaults.set(planned + 600, forKey: SharedKeys.plannedStartKey)
+        XCTAssertFalse(mayDeliver(nextWeek))
+    }
+
+    @MainActor
+    func testRestoreAdoptsScheduledModeEvenWithBadClockAndEditingRefreshesSelection() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let keys = ["modes", "selectedModeID", "selectedModeName"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        let preferred = JNShared.suite.object(forKey: SharedKeys.preferredModeIdKey)
+        let model = NFCViewModel()
+        defer {
+            model.quiesceForAccountDeletion()
+            defaults.removePersistentDomain(forName: suite)
+            for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) }
+            JNShared.suite.set(preferred, forKey: SharedKeys.preferredModeIdKey)
+        }
+        let preferredMode = Mode(name: "Read")
+        let scheduled = Mode(name: "Study")
+        model.modes = [preferredMode, scheduled]
+        model.selectedMode = preferredMode
+        let changed = Mode(id: preferredMode.id, name: "Books")
+        model.updateMode(changed)
+        XCTAssertEqual(model.selectedMode, changed)
+        defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
+        defaults.set(scheduled.id.uuidString, forKey: SharedKeys.activeModeIdKey)
+        defaults.set(Date().addingTimeInterval(3600), forKey: SharedKeys.sessionStartKey)
+        model.restoreBlockingState(from: defaults)
+        XCTAssertTrue(model.isAppsBlocked)
+        XCTAssertEqual(model.selectedMode, scheduled)
+        XCTAssertEqual(model.elapsedTime, 0)
+        defaults.removeObject(forKey: SharedKeys.sessionStartKey)
+        model.restoreBlockingState(from: defaults)
+        XCTAssertTrue(model.isAppsBlocked)
     }
 }

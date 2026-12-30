@@ -2,23 +2,29 @@
 //  JustNoiseApp.swift
 //
 import SwiftUI
-import UserNotifications
 import AppTrackingTransparency
-import AdSupport
 import PostHog
-import FamilyControls
+import Supabase
+
+final class ScheduleTransferDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == ScheduledStartUpload.identifier else { completionHandler(); return }
+        ScheduledStartUpload.shared.reconnect(completionHandler)
+    }
+}
 
 @main
 struct JustNoiseApp: App {
-
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    static let analyticsToken = "phc_getaoYoT7aGkEbiDW8oRlFijWJhLIIgJhYjquD6Be3e"
+    @UIApplicationDelegateAdaptor(ScheduleTransferDelegate.self) private var transferDelegate
 
     @StateObject private var nfcViewModel        = NFCViewModel()
-    @StateObject private var signalStore         = SignalStore()
     @StateObject private var subscriptionManager = SubscriptionManager()
     @StateObject private var authSessionStore    = AuthSessionStore()
 
     @AppStorage("hasCompletedOnboarding") var hasCompletedOnboarding = false
+    @AppStorage(JNOnboarding.pendingKey) private var pendingSetup = false
     @AppStorage(LocalAccountDataCleaner.cleanupFallbackDefaultsKey)
     private var hasAccountCleanupFallback = false
 
@@ -28,12 +34,17 @@ struct JustNoiseApp: App {
     @State private var isRetryingAccountCleanup = false
 
     init() {
+        LegacyReminderCleanup.cancelPending()
+
         let config = PostHogConfig(
-            apiKey: "phc_getaoYoT7aGkEbiDW8oRlFijWJhLIIgJhYjquD6Be3e",
+            apiKey: Self.analyticsToken,
             host:  "https://us.i.posthog.com"
         )
         config.captureApplicationLifecycleEvents = true
         config.captureScreenViews = true
+        #if ECHO_ENABLED
+        config.sessionReplay = false
+        #endif
         #if DEBUG
         config.flushAt = 1
         config.flushIntervalSeconds = 5
@@ -43,13 +54,38 @@ struct JustNoiseApp: App {
         config.flushIntervalSeconds = 10
         #endif
         let accountCleanupPending = LocalAccountDataCleaner().hasPendingCleanup
-        JustNoiseAnalyticsRuntime.prepareSharedColdLaunch(
+        let analyticsState = JustNoiseAnalyticsRuntime.prepareSharedColdLaunch(
             config: config,
             accountCleanupPending: accountCleanupPending
         )
+        let cachedOwner = SupabaseManager.shared.client.auth.currentSession?.user.id.uuidString
+        if case .started = analyticsState {
+            let sdk = PostHogSDK.shared
+            let previous = sdk.getDistinctId()
+            if UUID(uuidString: previous) != nil && previous != cachedOwner && !sdk.isOptOut() {
+                sdk.reset()
+            }
+            if sdk.isOptOut() || cachedOwner == nil || ScheduledStartQueue.shared?.owner != cachedOwner {
+                ScheduledStartUpload.shared.purge()
+            }
+        } else {
+            ScheduledStartUpload.shared.purge()
+        }
     }
 
     @Environment(\.scenePhase) private var scenePhase
+
+    private var startupSplash: some View {
+        Color.black.ignoresSafeArea()
+            .overlay {
+                Image(decorative: "Justnoise_logo_nav")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 25)
+            }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -57,23 +93,20 @@ struct JustNoiseApp: App {
 
                 if let accountCleanupError {
                     accountCleanupGate(message: accountCleanupError)
-                } else if hasAccountCleanupFallback,
-                          nfcViewModel.isHydrated,
-                          signalStore.isHydrated {
+                } else if hasAccountCleanupFallback && nfcViewModel.isHydrated {
                     accountCleanupGate(
                         message: "Account cleanup must finish before JustNoise can continue."
                     )
-                } else if hasAccountCleanupFallback
-                            || !nfcViewModel.isHydrated
-                            || !signalStore.isHydrated {
-                    ZStack {
-                        Color.black.ignoresSafeArea()
-                        ProgressView(
-                            hasAccountCleanupFallback
-                                ? "Finishing account cleanup…"
-                                : "Loading JustNoise…"
-                        )
-                            .foregroundStyle(.white)
+                } else if hasAccountCleanupFallback || !nfcViewModel.isHydrated {
+                    Group {
+                        if hasAccountCleanupFallback {
+                            Color.black.ignoresSafeArea().overlay {
+                                ProgressView("Finishing account cleanup…")
+                                    .foregroundStyle(.white)
+                            }
+                        } else {
+                            startupSplash
+                        }
                     }
                     .task {
                         await prepareAccountDataForUse()
@@ -90,34 +123,43 @@ struct JustNoiseApp: App {
                         .environmentObject(subscriptionManager)
 
                 } else if authSessionStore.state == .resolving {
-                    ZStack {
-                        Color.black.ignoresSafeArea()
-                        ProgressView("Loading JustNoise…")
-                            .foregroundStyle(.white)
-                    }
+                    startupSplash
 
                 } else if authSessionStore.state == .signedOut {
                     NavigationView {
-                        SignInView()
+                        SignInView(isInitialSetup: pendingSetup)
                             .environmentObject(subscriptionManager)
+                    }
+                    // Schedules can still fire while signed out. Keep recovery independent of login.
+                    .safeAreaInset(edge: .bottom) {
+                        if nfcViewModel.isAppsBlocked {
+                            EmergencyUnzapButton(showTitle: true)
+                                .environmentObject(nfcViewModel)
+                                .buttonStyle(.bordered)
+                                .tint(.white)
+                        }
+                    }
+                    .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
+                        guard scenePhase == .active,
+                              JNShared.suite.bool(forKey: SharedKeys.isAppsBlockedKey) != nfcViewModel.isAppsBlocked
+                        else { return }
+                        Task { await nfcViewModel.foregroundResync() }
                     }
 
                 } else if let account = authSessionStore.state.authenticatedAccount {
-                    AuthenticatedContainerView(account: account)
-                        .environmentObject(nfcViewModel)
-                        .environmentObject(subscriptionManager)
+                    if nfcViewModel.historyOwner == account.id {
+                        AuthenticatedContainerView(account: account)
+                            .id(account.id)
+                            .environmentObject(nfcViewModel)
+                            .environmentObject(subscriptionManager)
+                    } else {
+                        startupSplash
+                    }
                 }
             }
-                .preferredColorScheme(.dark)
-                .onAppear {
+            .preferredColorScheme(.dark)
+            .onAppear {
                 Task { await subscriptionManager.updateSubscriptionStatus() }
-
-                if LocalAccountDataCleaner().hasPendingCleanup == false {
-                    NotificationManager.shared.requestAuthorization()
-                    NotificationManager.shared.scheduleDailyPreSessionNudgeIfNeeded()
-                    NotificationManager.shared.scheduleDailyStreakSave()
-                    NotificationManager.shared.cancelNoiseRewindNotifications()
-                }
 
                 if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -125,43 +167,44 @@ struct JustNoiseApp: App {
                     }
                 }
             }
-                .onChange(of: scenePhase) { _, newPhase in
-                    guard newPhase == .active else { return }
-                    guard LocalAccountDataCleaner().hasPendingCleanup == false else { return }
-
-                    if !nfcViewModel.isHydrated {
-                        nfcViewModel.hydrateOnLaunch()
+            .onChange(of: authSessionStore.state, initial: true) { previous, state in
+                guard state != .resolving else { return }
+                let owner = state.authenticatedAccount?.id
+                let prior = previous.authenticatedAccount?.id
+                if owner == nil || (prior != nil && prior != owner) ||
+                    (ScheduledStartQueue.shared?.owner.map { $0 != owner?.uuidString } ?? false) {
+                    ScheduledStartUpload.shared.purge()
+                    if JustNoiseAnalyticsRuntime.shared.isRunning, !PostHogSDK.shared.isOptOut() {
+                        PostHogSDK.shared.reset()
                     }
-
-                    if !signalStore.isHydrated {
-                        signalStore.hydrateOnLaunch()
-                    }
-
-                    Task {
-                        await nfcViewModel.foregroundResync()
-                        nfcViewModel.checkNoiseRewindAvailability()
-                    }
+                }
+                nfcViewModel.selectHistoryOwner(owner)
             }
-            .fullScreenCover(isPresented: $showPasswordUpdate) {
+            .onChange(of: scenePhase) { _, newPhase in
+                guard newPhase == .active else { return }
+                guard LocalAccountDataCleaner().hasPendingCleanup == false else { return }
+
+                if !nfcViewModel.isHydrated {
+                    nfcViewModel.hydrateOnLaunch()
+                }
+                Task { await nfcViewModel.foregroundResync() }
+            }
+            .fullScreenCover(isPresented: $showPasswordUpdate, onDismiss: { resetToken = nil }) {
                 PasswordUpdateView(token: resetToken)
+                    .id(resetToken)
                     .environmentObject(SupabaseManager.shared)
             }
             .environmentObject(SupabaseManager.shared)
             .environmentObject(authSessionStore)
-            .environmentObject(signalStore)
             .onOpenURL { url in
                 guard url.scheme == "justnoise" else { return }
                 switch url.host {
                 case "open":
                     break
                 case "reset-password":
-                    if let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                        .queryItems?
-                        .first(where: { $0.name == "access_token" || $0.name == "token" })?
-                        .value {
-                        resetToken = token
-                        showPasswordUpdate = true
-                    }
+                    resetToken = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "code" })?.value
+                    showPasswordUpdate = true
                 default:
                     break
                 }
@@ -181,12 +224,8 @@ struct JustNoiseApp: App {
             if nfcViewModel.isHydrated == false {
                 nfcViewModel.hydrateOnLaunch()
             }
-            if signalStore.isHydrated == false {
-                signalStore.hydrateOnLaunch()
-            }
         case .completed:
-            // Cleanup reset both stores to an empty in-memory boundary. Rehydrating here
-            // could restore partially deleted data if a future cleanup surface regresses.
+            // Cleanup already reset the in-memory state. Do not rehydrate deleted data.
             break
         case .blocked(let message):
             accountCleanupError = message
@@ -203,10 +242,7 @@ struct JustNoiseApp: App {
                 functionURL: SupabaseManager.shared.deleteAccountFunctionURL
             ),
             cleaner: cleaner,
-            systemEffects: LiveAccountDeletionSystemEffects(
-                nfcViewModel: nfcViewModel,
-                signalStore: signalStore
-            ),
+            systemEffects: LiveAccountDeletionSystemEffects(nfcViewModel: nfcViewModel),
             identityResetter: LiveAccountDeletionIdentityResetter(),
             authSignOut: LiveAccountDeletionAuthSignOut(),
             setSignedOut: {
@@ -265,7 +301,7 @@ struct AuthenticatedContainerView: View {
     @EnvironmentObject var subscriptionManager: SubscriptionManager
 
     var body: some View {
-        MainTabView()
+        ContentView()
             .onAppear {
                 DeviceActivityBridge.resumeAfterAccountSignIn()
                 nfcViewModel.resumeAfterAccountSignIn()
@@ -277,14 +313,9 @@ struct AuthenticatedContainerView: View {
                     account.id.uuidString,
                     userProperties: props
                 )
+                if JustNoiseAnalyticsRuntime.shared.isRunning, !PostHogSDK.shared.isOptOut() {
+                    ScheduledStartQueue.shared?.configure(token: JustNoiseApp.analyticsToken, distinctID: account.id.uuidString)
+                }
             }
-    }
-}
-
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = NotificationManager.shared
-        return true
     }
 }

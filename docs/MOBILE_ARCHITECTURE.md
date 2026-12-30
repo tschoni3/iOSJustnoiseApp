@@ -93,7 +93,7 @@ The repository has the foundations needed for one Codex task to evolve two nativ
 
 The exact audited `main` commit passed the GitHub **iOS verification** and **Product contracts** workflows on 2026-08-04. A fresh **Android Gate 0** workflow dispatch passed on 2026-08-05. On 2026-08-07 the same spike also passed 23 JVM tests, lint/APK assembly, five API-36 emulator instrumentation tests, and a cold-launch smoke check. These checks prove buildability and portable/static boundaries; they do not replace any physical Gate 0 cell.
 
-The separate `spikes/android-ui/` project now proves the Release presentation sequence—startup hydration/account-cleanup gates, two onboarding pages, Zap activation, signed-out authentication and reset-link password update, Zap idle/active, the three-step first-run coach tour, Capture-disabled Session Complete, mode create/edit/delete states, History, schedule list/empty/create/edit states, Settings confirmations, and the conditional seven-page Noise Rewind—in Jetpack Compose. It also renders the shared blocked-surface contract and truthful restriction-capability recovery cards without declaring a service or permission. It maps all current copy and color contracts with drift tests, exposes Compose previews, reuses the existing onboarding videos/icon/Zap artwork through generated resources, and declares no user-facing permission or Android service. History density thresholds and English duration labels now have shared fixtures and pure Swift/Kotlin consumers; calendar bucketing remains deferred. `docs/ANDROID_UI_PARITY.md` is the screen/state coverage audit. All routing, authentication, activation, mode/app selection, schedule controls, settings/account actions, completion, Noise Rewind, blocked-surface, recovery, coach-tour, and Zap state changes are presentation-only; they are not backend, NFC, restriction, interception, background-work, analytics, eligibility, autoplay, persistence, account cleanup/deletion, credential mutation, or deep-link evidence and do not authorize `android-app/`.
+The separate `spikes/android-ui/` project illustrates onboarding, activation, authentication, Zap, modes, session completion, History, schedules, Settings and recovery. History density thresholds and English duration labels use shared fixtures with Swift/Kotlin consumers. `docs/ANDROID_UI_PARITY.md` tracks presentation coverage. The prototype uses representative data. Only the integrated app exercises real account, blocking and timer adapters.
 
 It does not authorize a production Android application yet. All 19 required A16 Gate 0 cells are still `BLOCKED`, policy review is incomplete, and `spikes/android-gate0/evidence/DECISION_RECORD.md` remains `HOLD / NO-GO`. Per the owner's 2026-09-02 budget decision, A17 validation is deferred/unverified and non-blocking; no second phone is required. The subsequent lean-delivery decision permits a minimal local internal beta after the smaller A16 safety checkpoint in `docs/ANDROID_GATE_0.md` is recorded as GO. Do not create `android-app/` before that checkpoint or full Gate 0 PASS; an internal-beta GO does not authorize public launch or imply full parity.
 
@@ -167,7 +167,7 @@ Gradle and Xcode create legitimate nested directories. Nesting is useful when ea
 | Portable rule examples | `product/behavior/portable-fixtures.v1.json` | Run the same cases in Swift and Kotlin domain tests |
 | English copy and templates | `product/copy/en.v1.json` | Map keys to native localization resources |
 | Semantic visual values | `product/design/tokens.v1.json` | Map tokens to SwiftUI and Compose values |
-| Backend requests and responses | `product/api/signal/v1/`, pinned to `tschoni3/JustNoiseApp:contracts/signal/v1` at a merged commit | Generate or hand-write thin native clients |
+| Historical Signal API contract | `product/api/signal/v1/`, pinned to `tschoni3/JustNoiseApp:contracts/signal/v1` at a merged commit | Check the archived schema against the original release pin |
 | UI layout, accessibility, motion | Native components and previews | Follow platform conventions while preserving intent |
 | System capabilities | Platform adapter | Report capability and failure honestly |
 
@@ -179,7 +179,7 @@ with the JSON contracts. Parsed native colors are cached once; presentation does
 parse JSON or reparse hex colors per frame. This is source reuse inside disposable
 Android apps, not a new Gradle module or a cross-platform UI runtime.
 
-The backend source file `contracts/signal/v1/openapi.yaml` is released at OpenAPI version `1.0.0` and returns `contractVersion: 1`. `product/api/signal/v1/` is a byte-for-byte copy pinned to backend `main` merge commit `d445e7a45025b59ced388465cff3c84dd9ee86fd`; its machine-readable `provenance.json` records a SHA-256 for the schema and all six canonical fixtures. Product-contract CI recomputes every checksum so both native clients can be tested against the same immutable input. This pin does not mean a client was generated: the current Swift DTOs and transport remain hand-written, and Android may use generated or reviewed hand-written mappings later.
+The backend source file `contracts/signal/v1/openapi.yaml` is released at OpenAPI version `1.0.0` and returns `contractVersion: 1`. `product/api/signal/v1/` is a byte-for-byte copy pinned to backend `main` merge commit `d445e7a45025b59ced388465cff3c84dd9ee86fd`; its machine-readable `provenance.json` records a SHA-256 for the schema and all six canonical fixtures. Product-contract CI checks the archived files. Neither app loads this contract or submits recordings. The separate backend has its own lifecycle.
 
 ## Color-token mapping
 
@@ -189,7 +189,7 @@ The backend source file `contracts/signal/v1/openapi.yaml` is released at OpenAP
 - Jetpack Compose: split the same bytes and use `Color(red = r.toFloat() / 255f, green = g.toFloat() / 255f, blue = b.toFloat() / 255f, alpha = a.toFloat() / 255f)`. If an ARGB integer overload is used, move the trailing alpha byte to the leading byte first.
 - Android Views/graphics: call `android.graphics.Color.argb(a, r, g, b)`. Do not send a contract `#RRGGBBAA` string directly to an API that interprets eight digits as `#AARRGGBB`.
 
-Each native token mapper must have a component-level test for one six-digit value and one eight-digit value, including `action.zap.stop.background`. Screenshot/golden tests must render translucent values over the surface named by the component. `scripts/verify-product-contracts.sh` validates the source encoding and the characterized Zap/Noise Rewind distinction before native mapping.
+Each native token mapper must have a component-level test for one six-digit value and one eight-digit value, including `action.zap.stop.background`. Screenshot/golden tests must render translucent values over the surface named by the component. `scripts/verify-product-contracts.sh` validates the source encoding and the separate stop-button and primary accent colors before native mapping.
 
 ## Native layer boundaries
 
@@ -214,7 +214,7 @@ A practical first Android package layout inside the single `app` module is:
 ```text
 app/src/main/java/.../
 ├── app/          # application and navigation
-├── feature/      # zap, modes, schedules, capture, signal, settings
+├── feature/      # zap, modes, schedules, history, settings
 ├── domain/       # portable models, validation, use cases
 ├── data/         # persistence and backend repositories
 └── platform/     # NFC, restrictions, scheduling, notifications
@@ -230,9 +230,9 @@ Package boundaries are sufficient at first. Create additional Gradle modules onl
 | Restriction surface | System-owned Managed Settings shield configured by Justnoise | Unresolved; an app-rendered `TYPE_ACCESSIBILITY_OVERLAY` candidate must pass Gate 0 |
 | Scheduled start | Device Activity extension | Unresolved; exactness and OEM background behavior require a device spike |
 | Zap scan and activation routing | Core NFC NDEF reader | Foreground reader mode is the pairing/recovery candidate; direct NDEF tag dispatch is the low-friction session-toggle candidate. Both remain device-gated in `docs/ANDROID_NFC_ACTIVATION.md` |
-| Active-session surface | ActivityKit / Live Activity | Ongoing notification is the likely native expression; parity is behavioral, not pixel-identical |
+| Active-session surface | ActivityKit / Live Activity | Silent Live Update for the active session |
 | Persistence | Native stores plus shared app-group state | Native local persistence; schema semantics must match portable models |
-| Authentication and Signal | Backend client | Separate native client over the same versioned API |
+| Authentication | Supabase | Native account adapter |
 
 “Unresolved” is intentional. It prevents an incidental iOS implementation from becoming a false Android promise.
 
@@ -247,26 +247,24 @@ Audited from the iOS 1.1.0 Release root flow, compile-time feature gates, SwiftU
 | Product surface | iOS 1.1.0 Release source | Portable contract coverage | Android delivery decision |
 | --- | --- | --- | --- |
 | Startup and account-cleanup gate | Root routing blocks product hydration until cleanup succeeds | Account isolation and fail-closed deletion rules are portable; ordinary sign-out namespacing remains partial | Implement in the first production slice with native persistence and the same truthful loading/blocked outcomes |
-| Onboarding and Zap activation | Two launch pages followed by physical Zap activation; Capture page is compiled out | Core brand/Zap copy and activation outcomes are only partially keyed; provisioning and multi-record selection remain unresolved | Use Android NFC language and permission flow, keeping foreground reader mode for pairing/recovery. The internal beta may use direct dispatch after its smaller real-device safety checkpoint passes; the full public reliability promise still requires the complete device criterion |
+| Onboarding and Zap activation | Six optional story screens, first mode setup and app selection, then physical Zap activation | Core brand/Zap copy and activation outcomes are only partially keyed; provisioning and multi-record selection remain unresolved | Use Android NFC language and permission flow, keeping foreground reader mode for pairing/recovery. The internal beta may use direct dispatch after its smaller real-device safety checkpoint passes; the full public reliability promise still requires the complete device criterion |
 | Sign-in, sign-up, reset, and session restoration | Supabase email/password, Google sign-in, reset deep link, authoritative auth-session store | Identity/account safety outcomes are portable; provider SDK and redirect handling are adapters | Include in the first production slice; configure Android OAuth/package-signing identity separately and do not treat StoreKit state as entitlement |
 | Zap home and focus-session lifecycle | Release opens directly on the single Zap surface; idle/active UI, mode selector, scan, stop guard, and completion sheet | Lifecycle reducer, stop guard, keyed core copy, semantic Zap colors, and last-explicit-mode intent are shared | Primary Android v1 surface after Gate 0, implemented in Compose against the shared reducer fixtures; direct NFC entry must call the same domain path rather than own a second session implementation |
 | Modes and target selection | List, create, edit, delete, and Family Controls picker for apps/categories/web domains | Stable mode identity and non-empty selection rule are shared; selection tokens remain platform-owned | Primary Android v1 surface after Gate 0; expose only target types the Android adapter proves and report unsupported types honestly |
-| Blocked surface | Managed Settings shield configured with app/site name, fallback copy, and white action | Shield template, fallbacks, action copy, and semantic colors are shared | Gate 0 blocker; Android owns a Compose/View overlay and must pass accessibility, layout, bypass, and escape-path checks |
+| Blocked surface | Managed Settings supplies the layout. ShieldConfigurationExtension displays the blocked item and one white action without reading session state. | Name substitution, fallbacks and visual hierarchy are shared. Instructions and actions reflect platform capabilities. | Gate 0 blocker; Android owns a Compose/View overlay and must pass accessibility, layout, bypass, and escape-path checks |
 | Emergency Unzap and recovery | Token-gated recovery plus relaunch/platform-state reconciliation | Recovery intent is portable; token replenishment is intentionally undefined | Include recovery in primary Android v1, but do not invent replenishment or stronger enforcement semantics |
-| History and weekly Noise Rewind | Session totals, day grid, 90-day/year views, completion summary, and weekly insight | History Zap count, aggregate-before-minute-truncation, compact labels, density thresholds, and four density colors are shared; calendar bucketing, window/time-zone semantics, weekly insight, and most remaining copy are not frozen | Add after the core focus slice; reuse the History fixtures, then define calendar and weekly-insight fixtures before persistence-backed implementation |
-| Schedules and notifications | Create/edit/enable/delete schedule, Device Activity extension, and notification nudges | Schedule identity/eligibility and 38 temporal cases are shared; approved Android start-only/Zap-stop defaults and iOS differences are explicit in `docs/ANDROID_SCHEDULE_PLAN.md` and `docs/SCHEDULE_PORTABILITY_AUDIT.md` | Configuration, native delivery and the real editor now reuse the session/History engine; verify the combined flow and background behavior on A16. Do not copy the iOS monitoring window as a session duration |
+| History | Session totals, day grid, 90-day/year views, and completion summary | History Zap count, aggregate-before-minute-truncation, compact labels, density thresholds, and four density colors are shared; calendar bucketing, window/time-zone semantics and most remaining copy are not frozen | Add after the core focus slice; reuse the History fixtures, then define calendar fixtures before persistence-backed implementation |
+| Schedules | Create/edit/enable/delete schedule and Device Activity extension | Schedule identity/eligibility and 38 temporal cases are shared; approved Android start-only/Zap-stop defaults and iOS differences are explicit in `docs/ANDROID_SCHEDULE_PLAN.md` and `docs/SCHEDULE_PORTABILITY_AUDIT.md` | Configuration, native delivery and the real editor now reuse the session/History engine; verify the combined flow and background behavior on A16. Do not copy the iOS monitoring window as a session duration |
 | Settings, deletion, and support | Account details, language, onboarding reset, support/legal links, Emergency Unzap, deletion, and sign-out | Account deletion/isolation rules are shared; store links, language UI, and provider details remain native | Add account/deletion settings with the first authenticated slice; add secondary support/settings rows incrementally |
-| Active-session system surface | WidgetKit extension supplies a Live Activity, Lock Screen, StandBy, and Dynamic Island presentation | Active/idle truth is portable; system presentation is not | Use an Android ongoing notification after the core restriction flow is stable; behavioral truth matters, not pixel identity |
-| Capture and Signal | Capture entry points are compiled out of Release; development source remains available | Signal API contract is pinned, but Capture is not in the launch surface | Excluded from Android v1 until the iOS feature is launch-ready and separately scoped |
+| Active-session system surface | WidgetKit extension supplies a Live Activity, Lock Screen, StandBy, and Dynamic Island presentation | Active/idle truth is portable; system presentation is not | Use the optional Android Live Update only while a confirmed session runs |
 | Home-screen widget | No home-screen widget ships; the existing WidgetKit target contains only the Live Activity configuration | No widget activation contract is required for Android v1 | Explicitly deferred by product decision; it is not a prerequisite for the Android port |
 
 ### Delivery slices
 
 1. **Current pre-device phase:** maintain shared contracts, the disposable Gate 0 and UI spikes, policy evidence, and this matrix. Do not create `android-app/`.
 2. **MVP foundation after the separate A16 safety GO:** one Compose application module with local onboarding/pairing, saved app selections, durable session identity/target snapshots, the existing Zap/restriction engine and truthful recovery. Named modes were added to the scope on September 7; authentication and cloud data remain excluded. Reuse the reviewed native engine rather than introduce a second implementation.
-3. **Required MVP History:** persist real session completion once and connect native History to those records and shared summary rules. Preview data is not delivery; weekly insight and account/settings expansion are later work.
+3. **Required MVP History:** persist real session completion once and connect native History to those records and shared summary rules. Preview data alone does not demonstrate delivery.
 4. **Required MVP schedules:** define temporal/collision/recovery rules and fixtures, persist schedules and deliver them through the same session engine. This is sequenced after the foundation, not deferred outside the MVP. Release acceptance must include all four required features on the A16 candidate.
-5. **Later products:** Capture, Signal UI, and an Android widget require separate launch decisions and are not allowed to delay the core Android focus experience.
 
 ### Contract expansion rule
 
@@ -289,19 +287,18 @@ Reusable components live in native code. Shared product files name states and se
 
 Storybook is not a prerequisite. Native previews are closer to the actual typography, accessibility, rendering, and system components. A catalog app can be added later if discovery becomes a measured problem.
 
-## Release feature gates
+## Focus app after cleanup
 
-Unfinished product surfaces stay merged into the main codebase behind centralized, compile-time gates. This avoids a long-lived release branch while ensuring an App Store archive cannot expose work in progress because of a network response or stale local setting.
+Debug and Release share the same single Zap surface. ActivityKit on iOS and the
+Android Live Update project the current timer. Neither app schedules reminder
+messages. The iOS app cancels old reminder requests when launched after upgrade.
+Emergency Unzap is available directly on the running iOS screen.
 
-Capture is controlled by `AppFeatures.captureEnabled`, backed by the `CAPTURE_ENABLED` Swift compilation condition:
-
-- The iOS app target's Debug configuration defines `CAPTURE_ENABLED`, so normal Xcode development keeps the full Capture experience available.
-- The Release configuration does not define it, so App Store archives do not present any Capture entry point and open directly on Zap without a one-item tab bar.
-- All user-facing entry points must use the same gate: navigation, programmatic routes, post-session actions, onboarding, coach marks, and settings.
-- Capture source, local data, and account-cleanup support remain intact while the feature is hidden. Do not create a long-lived branch for Capture development.
-- When Capture is launch-ready, enable it intentionally for the shipping configuration and update the release checklist in the same reviewed change.
-
-Remote flags are not the release boundary for unfinished features. They may be added later for rollout control only after the compiled product is safe in both enabled and disabled states.
+Capture, Signal, weekly insights and the journal have no app runtime. No audio
+work is resumed at launch. History reads only focus fields and retains old records
+when another Zap is saved. The deletion coordinator still handles older data
+after confirmed account deletion. See `MOBILE_BEHAVIOR_V1.md` for the upgrade
+boundary and `RELEASE_VERIFICATION.md` for device checks.
 
 ## Change workflow for Codex
 

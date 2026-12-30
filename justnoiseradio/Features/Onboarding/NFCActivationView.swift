@@ -1,127 +1,94 @@
-// NFCActivationView.swift
-
 import SwiftUI
 
 struct NFCActivationView: View {
-    @EnvironmentObject var nfcViewModel: NFCViewModel
+    @EnvironmentObject private var nfcViewModel: NFCViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @AppStorage("hasCompletedOnboarding") private var completed = false
+    @AppStorage(JNOnboarding.pendingKey) private var pendingSetup = false
     @AppStorage("hasSeenZapScanGuide") private var hasSeenZapScanGuide = false
     @State private var showIntroduction = false
     @State private var scanAfterIntroduction = false
+    @State private var help = false
+
+    private var canEdit: Bool {
+        pendingSetup && !nfcViewModel.isAppsBlocked && !nfcViewModel.scanningZap
+    }
+
+    private func editMode() {
+        completed = false
+    }
 
     var body: some View {
-        NavigationView {
-            ZStack(alignment: .center) {
-                // Background color based on activation status
-                backgroundColor
-                    .ignoresSafeArea()
-
-                VStack(spacing: 16) {
-                    Spacer()
-
-                    Image("zap_button")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 220, height: 220)
-                        .opacity(1.0)
-                        .onTapGesture(perform: startActivation)
-                        .frame(width: 240, height: 240)
-                        .padding(.vertical, 40)
-                        .accessibilityLabel("Zap button")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { startActivation() }
-
-                    if !nfcViewModel.isActivated {
-                        VStack(spacing: 8) {
-                            Text("Tap the Zap on your screen to start.")
-                                .font(.title)
-                                .fontWeight(.semibold)
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(foregroundColor)
-
-                            Text("Hold the top of your iPhone against your Zap until you hear the confirmation tone.")
-                                .font(.body)
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(foregroundColor.opacity(0.8))
-                        }
-                        .padding(.horizontal)
-                    }
-
-                    Spacer()
-
-                    if !nfcViewModel.isActivated {
-                        Button("Watch how it works") {
-                            showIntroduction = true
-                        }
-
-                        Button(action: {
-                            if let url = URL(string: "https://justnoise.shop/pages/the-zap") {
-                                UIApplication.shared.open(url)
-                            }
-                        }) {
-                            Text("Don't have a Zap? Purchase one here.")
-                                .font(.subheadline)
-                                .foregroundStyle(foregroundColor)
-                                .underline()
-                        }
-                        .padding(.top, 10)
-                        .tint(foregroundColor)
-                    }
-
-                    Spacer()
+        Group {
+            if nfcViewModel.scanningZap {
+                JNScanPage(message: "Connecting…")
+            } else if help {
+                JNSetupPage(tint: JNOnboarding.coral, back: { help = false }) {
+                    Image(systemName: "wave.3.right.circle")
+                        .font(.system(size: 78, weight: .light)).foregroundStyle(JNOnboarding.coral)
+                        .padding(.bottom, 50).accessibilityHidden(true).jnAppear()
+                    JNHeading("Zap not connecting?", "Keep the back of your phone close to your Zap. Slowly move it until your phone picks up the signal.")
+                    Text("A thick case can get in the way.")
+                        .font(.subheadline).foregroundStyle(JNOnboarding.secondary).padding(.top, 25)
+                } footer: {
+                    Button("Watch how it works") { showIntroduction = true }.buttonStyle(.plain)
+                    Button("Try again", action: startActivation).buttonStyle(JNPrimaryButton())
                 }
-                .padding()
-            }
-            .navigationBarTitle("Connect your Zap", displayMode: .inline)
-            .environment(\.colorScheme, nfcViewModel.isActivated ? .dark : .light)
-            .toolbarBackground(backgroundColor, for: .navigationBar)
-            .toolbarColorScheme(nfcViewModel.isActivated ? .dark : .light, for: .navigationBar)
-            .tint(foregroundColor)
-            .alert(item: $nfcViewModel.activeAlert) { unifiedAlert in
-                switch unifiedAlert {
-                case .error(let alertItem):
-                    return Alert(
-                        title: alertItem.title,
-                        message: alertItem.message,
-                        dismissButton: .default(Text("OK"))
-                    )
+            } else {
+                JNSetupPage(tint: JNOnboarding.mint, back: canEdit ? editMode : nil) {
+                    JNHeading("Connect your Zap.", "Start the scan, then hold your phone against your Zap.")
+                        .padding(.bottom, 24)
+                    Button(action: startActivation) { JNZapRings() }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Connect Zap")
+                        .jnAppear(0.35)
+                    Button("Watch how it works") { showIntroduction = true }
+                        .font(.subheadline).tint(JNOnboarding.secondary).frame(minHeight: 44)
+                } footer: {
+                    Link("Don’t have a Zap?", destination: URL(string: "https://justnoise.shop/pages/the-zap")!)
+                        .foregroundStyle(.white).frame(minHeight: 44)
+                    Button("Start scan", action: startActivation).buttonStyle(JNPrimaryButton()).jnAppear(0.66)
                 }
             }
         }
-        .onAppear {
-            if !hasSeenZapScanGuide { showIntroduction = true }
+        .animation(reduced ? nil : JNOnboarding.transition, value: help)
+        .alert(item: $nfcViewModel.activeAlert) { alert in
+            switch alert {
+            case .error(let item):
+                return Alert(title: item.title, message: item.message,
+                             dismissButton: .default(Text("OK")) { help = true })
+            }
         }
         .fullScreenCover(isPresented: $showIntroduction, onDismiss: {
-            hasSeenZapScanGuide = true
             guard scanAfterIntroduction else { return }
             scanAfterIntroduction = false
-            guard !nfcViewModel.isActivated else { return }
-            nfcViewModel.startScanning(purpose: .activation)
+            startActivation()
         }) {
-            OnboardingVideoOverlay(continueTitle: "Got it – start scan") {
-                scanAfterIntroduction = true
-            }
+            OnboardingVideoOverlay(continueTitle: "Start scan") { scanAfterIntroduction = true }
         }
     }
 
     private func startActivation() {
-        if !hasSeenZapScanGuide {
-            showIntroduction = true
-        } else {
-            nfcViewModel.startScanning(purpose: .activation)
+        guard !nfcViewModel.isActivated, !nfcViewModel.scanningZap else { return }
+        hasSeenZapScanGuide = true
+        nfcViewModel.startScanning(purpose: .activation)
+    }
+}
+
+/// Core NFC owns the system reader sheet, including cancellation.
+struct JNScanPage: View {
+    let message: LocalizedStringKey
+    var body: some View {
+        JNSetupPage(tint: JNOnboarding.mint) {
+            JNZapRings(scanning: true)
+            Text("Hold your phone\nagainst your Zap.").font(.title.bold()).tracking(-1)
+            Text(message).foregroundStyle(JNOnboarding.mint).padding(.top, 22)
+        } footer: {
+            EmptyView()
         }
-    }
-
-    // MARK: - Computed Properties
-    var backgroundColor: Color {
-        nfcViewModel.isActivated ? .black : .white
-    }
-
-    var foregroundColor: Color {
-        nfcViewModel.isActivated ? .white : .black
     }
 }
 
 #Preview {
-    NFCActivationView()
-        .environmentObject(NFCViewModel())
+    NFCActivationView().environmentObject(NFCViewModel())
 }

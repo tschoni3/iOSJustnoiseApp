@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "description": "Native store review request (iOS requestReview, Android Play In-App Review). Only completed, non-interrupted, non-emergency sessions of at least 20 minutes count. Ask only from the post-session completion screen, after at least 3 qualifying sessions and at least 3 days after install, at most once per app version and at least 90 days apart. No custom pre-prompt, gating or incentive. State is local counters and dates only: no Zap identifier, tag payload or session ID.",
+  "rules": {
+    "minimumSessionSeconds": 1200,
+    "requiredQualifyingSessions": 3,
+    "minimumInstallDays": 3,
+    "minimumDaysBetweenPrompts": 90
+  },
+  "qualifyingSessionCases": [
+    {"id": "just-under-20-minutes", "durationSeconds": 1199, "interrupted": false, "emergency": false, "expected": false},
+    {"id": "exactly-20-minutes", "durationSeconds": 1200, "interrupted": false, "emergency": false, "expected": true},
+    {"id": "one-hour", "durationSeconds": 3600, "interrupted": false, "emergency": false, "expected": true},
+    {"id": "interrupted-long-session", "durationSeconds": 3600, "interrupted": true, "emergency": false, "expected": false},
+    {"id": "emergency-stop-long-session", "durationSeconds": 3600, "interrupted": false, "emergency": true, "expected": false},
+    {"id": "zero-length", "durationSeconds": 0, "interrupted": false, "emergency": false, "expected": false}
+  ],
+  "eligibilityCases": [
+    {"id": "eligible-first-ask", "installAgeDays": 3.0, "qualifyingSessions": 3, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": true},
+    {"id": "first-launch", "installAgeDays": 0.0, "qualifyingSessions": 3, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": false},
+    {"id": "installed-under-3-days", "installAgeDays": 2.99, "qualifyingSessions": 9, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": false},
+    {"id": "only-two-qualifying-sessions", "installAgeDays": 30.0, "qualifyingSessions": 2, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": false},
+    {"id": "many-sessions-long-install", "installAgeDays": 120.0, "qualifyingSessions": 40, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": true},
+    {"id": "same-version-already-asked", "installAgeDays": 400.0, "qualifyingSessions": 40, "lastPromptVersion": "1.0.0", "daysSinceLastPrompt": 200.0, "currentVersion": "1.0.0", "expected": false},
+    {"id": "new-version-under-90-days", "installAgeDays": 400.0, "qualifyingSessions": 40, "lastPromptVersion": "0.9.0", "daysSinceLastPrompt": 89.9, "currentVersion": "1.0.0", "expected": false},
+    {"id": "new-version-at-90-days", "installAgeDays": 400.0, "qualifyingSessions": 40, "lastPromptVersion": "0.9.0", "daysSinceLastPrompt": 90.0, "currentVersion": "1.0.0", "expected": true},
+    {"id": "last-ask-in-future-clock-change", "installAgeDays": 400.0, "qualifyingSessions": 40, "lastPromptVersion": "0.9.0", "daysSinceLastPrompt": -1.0, "currentVersion": "1.0.0", "expected": false},
+    {"id": "install-date-in-future-clock-change", "installAgeDays": -1.0, "qualifyingSessions": 40, "lastPromptVersion": null, "daysSinceLastPrompt": null, "currentVersion": "1.0.0", "expected": false}
+  ]
+}

@@ -49,7 +49,7 @@ required_contract_paths = (
     "product/api/signal/v1/fixtures/safety-hold.json",
     "product/api/signal/v1/fixtures/silence.json",
     "justnoiseradioTests/PortableZapRulesTests.swift",
-    "justnoiseradioTests/SignalBackendContractFixtureTests.swift",
+    "justnoiseradioTests/SessionHistoryStoreTests.swift",
     "justnoiseradio/Core/ContentView.swift",
     "justnoiseradio/Features/History/DayDotGridView.swift",
     "justnoiseradio/Features/History/DayDotView.swift",
@@ -156,6 +156,22 @@ expected_signal_files = {
         "ef28f49337f49dfb9e15c9d83f96ede85e9c70b8dce5cb944406d06f0ec44a7f",
     ),
 }
+
+# Echo is a separate, pre-release backend snapshot. Pin its complete manifest
+# until the first backend revision containing the new contract is published.
+echo_root = root / "product/api/echo"
+echo_manifest = echo_root / "provenance.json"
+if not echo_manifest.is_file() or hashlib.sha256(echo_manifest.read_bytes()).hexdigest() != (
+    "9cefe9a474297f81c6f44d3a3a6bad1e0d2cc1968d526605d15a82fb1716c8e4"
+):
+    fail("Echo v1 manifest differs from the verified backend snapshot")
+expected_echo_files = load_json(echo_manifest)["files"]
+actual_echo_files = {
+    path.relative_to(echo_root / "v1").as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+    for path in (echo_root / "v1").rglob("*") if path.is_file()
+}
+if actual_echo_files != expected_echo_files:
+    fail("Echo v1 OpenAPI document or fixtures differ from the pinned manifest")
 
 signal_provenance = require_mapping(load_json(signal_provenance_path), "Signal provenance")
 if signal_provenance.get("provenanceVersion") != 1:
@@ -352,6 +368,23 @@ if colors["action.shield.background"] != "#FFFFFF":
 
 fixtures = require_mapping(load_json(fixture_path), "fixtures")
 require_v1_version(fixtures, "fixtureSetVersion", "fixtures")
+
+story = require_mapping(load_json(root / "product/behavior/onboarding.v1.json"), "onboarding")
+if story.get("schemaVersion") != 1 or story.get("months") != story["years"] * 12:
+    fail("onboarding must account for every month of the example")
+if story.get("initialMode") not in story.get("presets", []):
+    fail("onboarding requires an initial mode suggestion")
+refined = require_mapping(story.get("iosRefined"), "iosRefined")
+if refined.get("screens") != ["hook", "hours", "life", "reclaim", "ideas", "meet"]:
+    fail("Refined iOS onboarding must preserve the six story steps")
+if {entry["hours"] for entry in refined["examples"]} != {1, 5, 7, 16}:
+    fail("check the Refined daily estimate boundaries and worked examples")
+for entry in refined["examples"]:
+    hours = entry["hours"]
+    target = 30 if hours == 1 else ((hours + 1) // 2) * 60
+    if (entry["targetMinutes"] != target or entry["phoneMonths"] != hours * story["months"] // 24
+            or entry["recoveredMonths"] != ((hours * 60 - target) * story["months"] + 720) // 1440):
+        fail("Refined iOS estimates must use the same calendar months as the dots")
 
 # Android-only correction of optional login; published iOS fixtures stay untouched.
 local_import = require_mapping(load_json(root / "product/behavior/android-local-import.v1.json"), "local import")
@@ -899,7 +932,7 @@ required_document_fragments = {
         "NFC-00",
         "Raw Zap payloads must not be sent to analytics.",
         "zapReadHandling",
-        "Capture audio ownership is crash-safe in code",
+        "Legacy recordings remain covered by account deletion",
         "the shipped iOS scheduler is not migrated",
         "scheduleEligibility",
         "SCHEDULE-05: unattended interval-end ownership and cleanup",
@@ -1055,6 +1088,16 @@ required_document_fragments = {
         'title: "Pick a Mode"',
         'title: "Start Your Session"',
     ),
+    "justnoiseradio/Features/Onboarding/OnboardingStory.swift": (
+        'struct OnboardingView: View',
+        'struct JNTimeDots: View',
+        'JNStoryIllustrations(index:',
+        'JNStoryZapArtwork(tint:',
+        'case .meet: "Set up my Zap"',
+    ),
+    "justnoiseradio/Features/Onboarding/OnboardingZapArtwork.swift": (
+        'HomeZapModel(angle:',
+    ),
     "justnoiseradio/Features/Onboarding/OnboardingView.swift": (
         'struct OnboardingVideoOverlay: View',
         'forResource: "JN_onboarding_intro"',
@@ -1086,7 +1129,7 @@ for required_path_filter in (
     '"docs/**"',
     '"product/**"',
     '"justnoiseradioTests/PortableZapRulesTests.swift"',
-    '"justnoiseradioTests/SignalBackendContractFixtureTests.swift"',
+    '"justnoiseradioTests/SessionHistoryStoreTests.swift"',
     '"justnoiseradio/Core/ContentView.swift"',
     '"justnoiseradio/Features/History/DayDotGridView.swift"',
     '"justnoiseradio/Features/History/DayDotView.swift"',
@@ -1144,7 +1187,7 @@ contract_scopes = [
     "docs",
     "product",
     "justnoiseradioTests/PortableZapRulesTests.swift",
-    "justnoiseradioTests/SignalBackendContractFixtureTests.swift",
+    "justnoiseradioTests/SessionHistoryStoreTests.swift",
     "justnoiseradio/Core/ContentView.swift",
     "justnoiseradio/Features/History/DayDotGridView.swift",
     "justnoiseradio/Features/History/DayDotView.swift",

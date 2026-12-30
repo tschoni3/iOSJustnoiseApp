@@ -1,18 +1,12 @@
 import SwiftUI
 
 struct DayDotView: View {
-    let level: DotLevel
-    let isToday: Bool
-    let size: CGFloat
-    let blinkToday: Bool
-    var isSelected: Bool = false
-
-    @State private var blink = false
-
-    private let selectionOutlineColor = Color.orange.opacity(0.92)
+    let day: DaySummary
+    let viewMode: HistoryViewMode
+    let selected: Bool
 
     private var baseColor: Color {
-        switch level {
+        switch day.dotLevel {
         case .empty:  return Color(red: 235 / 255, green: 235 / 255, blue: 235 / 255)
         case .light:  return Color(red: 192 / 255, green: 192 / 255, blue: 192 / 255)
         case .medium: return Color(red: 119 / 255, green: 119 / 255, blue: 119 / 255)
@@ -20,31 +14,35 @@ struct DayDotView: View {
         }
     }
 
-    private var fill: Color {
-        guard blinkToday, isToday else { return baseColor }
-        return Color.orange.opacity(blink ? 1.0 : 0.25)
-    }
-
     var body: some View {
-        Circle()
-            .fill(fill)
-            .frame(width: size, height: size)
+        let calendar = Calendar.current
+        let today = calendar.isDateInToday(day.date)
+        let future = day.date > Date()
+        let mini = viewMode == .year
+        let shape = RoundedRectangle(cornerRadius: mini ? 5 : 11, style: .continuous)
+        shape
+            .fill(future ? Color.clear : baseColor)
+            // Map the shared density ramp onto the dark Timeline surface.
+            .colorInvert()
+            .brightness(0.08)
             .overlay {
-                Circle()
-                    .stroke(
-                        isSelected ? selectionOutlineColor : .clear,
-                        lineWidth: isSelected ? max(0.5, size * 0.05) : 0
-                    )
-            }
-            .scaleEffect(isSelected ? 1.08 : 1.0)
-            .onAppear {
-                guard blinkToday, isToday else { return }
-                withAnimation(
-                    .easeInOut(duration: 0.9)
-                        .repeatForever(autoreverses: true)
-                ) {
-                    blink.toggle()
+                if future { shape.strokeBorder(.white.opacity(0.13)) }
+                if !mini && (today || selected) {
+                    Text(day.date, format: .dateTime.day())
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(day.dotLevel.rawValue >= DotLevel.medium.rawValue ? .black : .white)
                 }
             }
+            .overlay {
+                if selected {
+                    shape.inset(by: -2).stroke(.white, lineWidth: 1.5)
+                } else if today && mini {
+                    shape.strokeBorder(.orange, lineWidth: 2)
+                }
+            }
+            .shadow(color: !mini && day.dotLevel == .dense ? .white.opacity(0.17) : .clear, radius: 5)
+            .padding(mini ? 2 : 3)
+            .frame(height: mini ? 18 : 44)
+            .contentShape(Rectangle())
     }
 }

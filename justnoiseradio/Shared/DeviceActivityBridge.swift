@@ -30,6 +30,7 @@ enum DeviceActivityBridge {
         // already in flight will observe this before its next mutation and self-clear.
         let suite = JNShared.suite
         AccountDeletionDeviceActivitySentinel(defaults: suite).establish()
+        ScheduledStartUpload.shared.purge()
 
         withQueueState {
             isAccountDeletionQuiesced = true
@@ -65,57 +66,60 @@ enum DeviceActivityBridge {
     }
 
     /// Minimum seconds the start time must be in the future to avoid framework flakiness
-    private static let minLeadSeconds: TimeInterval = 90
+    static let minLeadSeconds: TimeInterval = 90
 
     // MARK: Next fire calculation (with lead-time guard)
-    private static func nextFireDate(for schedule: Schedule, now: Date = Date()) -> Date {
-        let cal = Calendar.current
-        let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: schedule.date)
-        let h = comps.hour ?? 9, m = comps.minute ?? 0
-
-        let strictlyFuture: (Date) -> Date = { candidate in
-            // Ensure at least minLeadSeconds in the future
-            if candidate.timeIntervalSince(now) < minLeadSeconds {
-                // bump to the next minute boundary with minLeadSeconds buffer
-                let bump = now.addingTimeInterval(Self.minLeadSeconds)
-                return cal.date(bySettingHour: cal.component(.hour, from: bump),
-                                minute: cal.component(.minute, from: bump),
-                                second: 0, of: bump)!
-            }
-            return candidate
+    static func nextFireDate(
+        for schedule: Schedule, now: Date, calendar: Calendar = .current, registeredIn suite: UserDefaults? = nil
+    ) -> Date? {
+        let earliest = now.addingTimeInterval(minLeadSeconds)
+        func start(for candidate: Date) -> Date? {
+            guard candidate > now else { return nil }
+            // Only a new registration needs lead time. Opening the app must not postpone an armed start.
+            if candidate >= earliest { return candidate }
+            if let suite, registrationMatches(schedule, fire: candidate, in: suite) { return candidate }
+            guard let minute = calendar.dateInterval(of: .minute, for: earliest) else { return nil }
+            let rounded = earliest == minute.start ? minute.start : minute.end
+            return calendar.isDate(rounded, inSameDayAs: candidate) ? rounded : nil
         }
 
-        if !schedule.repeatWeekdays.isEmpty {
-            let allowed = Set(schedule.repeatWeekdays) // 1..7 (Sun..Sat)
-            for i in 0..<7 {
-                guard let day = cal.date(byAdding: .day, value: i, to: now) else { continue }
-                let wd = cal.component(.weekday, from: day)
-                let candidate = cal.date(bySettingHour: h, minute: m, second: 0, of: day)!
-                if allowed.contains(wd) && candidate > now {
-                    return strictlyFuture(candidate)
-                }
-            }
-            // Fallback: 1 week ahead at (h:m).
-            let next = cal.nextDate(after: now,
-                                    matching: DateComponents(hour: h, minute: m),
-                                    matchingPolicy: .nextTime,
-                                    direction: .forward)!
-            return strictlyFuture(cal.date(byAdding: .day, value: 7, to: next)!)
-        } else {
-            // ONE-OFF: honor the chosen date/time, but not in the past.
-            let chosen = cal.date(from: comps)! // yyyy-MM-dd HH:mm (local)
-            if chosen > now { return strictlyFuture(chosen) }
-            // Roll to tomorrow same time, then guard lead time.
-            let nextDay = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
-            let tmrw = cal.date(bySettingHour: h, minute: m, second: 0, of: nextDay)!
-            return strictlyFuture(tmrw)
+        if schedule.repeatWeekdays.isEmpty {
+            // A one-off expires at its selected minute, even when re-enabled on a later day.
+            guard let minute = calendar.dateInterval(of: .minute, for: schedule.date) else { return nil }
+            return start(for: minute.start)
         }
+
+        let allowed = Set(schedule.repeatWeekdays)
+        let hour = calendar.component(.hour, from: schedule.date)
+        let minute = calendar.component(.minute, from: schedule.date)
+        // If today's only selected time has passed, the next match is seven local days away.
+        for offset in 0...7 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: now),
+                  allowed.contains(calendar.component(.weekday, from: day)),
+                  let candidate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
+                  let fire = start(for: candidate) else { continue }
+            return fire
+        }
+        return nil
     }
 
     // MARK: Low-level arming (no stop here; caller decides)
-    // DeviceActivityBridge.swift — replace the entire `sync(...)` body with this version
+    static func monitoringSchedule(
+        fire: Date, repeating: Bool, calendar: Calendar = .current
+    ) -> DeviceActivitySchedule {
+        // A clock-only one-off can be consumed before its chosen day. Keep the entire
+        // delivery window, including the next day's date when it crosses midnight.
+        let fields: Set<Calendar.Component> = repeating
+            ? [.hour, .minute, .second]
+            : [.year, .month, .day, .hour, .minute, .second]
+        return DeviceActivitySchedule(
+            intervalStart: calendar.dateComponents(fields, from: fire),
+            intervalEnd: calendar.dateComponents(fields, from: fire.addingTimeInterval(20 * 60)),
+            repeats: repeating
+        )
+    }
 
-    private static func sync(schedule: Schedule, allModes: [Mode], overrideFire: Date? = nil) {
+    private static func sync(schedule: Schedule, allModes: [Mode], fire: Date) {
         guard accountBoundaryIsQuiesced == false else {
             BRIDGE_LOG.info("ARM ⏸️ account deletion boundary is quiesced")
             return
@@ -123,64 +127,41 @@ enum DeviceActivityBridge {
 
         let center = DeviceActivityCenter()
 
-        let cal  = Calendar.current
-        let fire = overrideFire ?? nextFireDate(for: schedule)
         let fireEpoch = Int(fire.timeIntervalSince1970)
 
-        // Persist selection/context for the extension
-        let suite = JNShared.suite
-        suite.set(fireEpoch,                        forKey: SharedKeys.plannedStartKey)
-        suite.set(schedule.repeatWeekdays,          forKey: SharedKeys.allowedWeekdaysKey)
-        suite.set(schedule.id.uuidString,           forKey: SharedKeys.activeScheduleIdKey)
-
-        // ✅ NEW: write active mode + selection so the extension knows WHAT to shield
-        if let mode = allModes.first(where: { $0.id == schedule.modeId }) {
-            if let data = try? JSONEncoder().encode(mode.selectedApps) {
-                suite.set(data, forKey: SharedKeys.selectionDataKey)
-            }
-            suite.set(mode.id.uuidString, forKey: SharedKeys.activeModeIdKey)
-        } else {
-            BRIDGE_LOG.error("ARM ⚠️ No mode found for schedule \(schedule.id.uuidString, privacy: .public)")
-            // We still arm time-wise, but the extension will skip shielding if selection is missing.
+        guard let mode = allModes.first(where: { $0.id == schedule.modeId }),
+              mode.selectedApps.hasBlockingTargets,
+              let data = try? JSONEncoder().encode(mode.selectedApps) else {
+            clearArmMarkersAndStop()
+            return
         }
-
-        suite.synchronize()
+        let suite = JNShared.suite
+        let armed = FocusSessionTransition.coordinated(in: suite) {
+            guard FocusSessionTransition.canStart(in: suite) else { return false }
+            suite.set(fireEpoch, forKey: SharedKeys.plannedStartKey)
+            suite.set(schedule.repeatWeekdays, forKey: SharedKeys.allowedWeekdaysKey)
+            suite.set(schedule.id.uuidString, forKey: SharedKeys.activeScheduleIdKey)
+            suite.set(data, forKey: SharedKeys.selectionDataKey)
+            suite.set(mode.id.uuidString, forKey: SharedKeys.activeModeIdKey)
+            return true
+        }
+        guard armed else { return }
 
         guard accountBoundaryIsQuiesced == false else {
             clearArmMarkersAndStop()
             return
         }
 
-        // Narrow window: fire .. fire+20m (clamped to same day)
-        let endCandidate = cal.date(byAdding: .minute, value: 20, to: fire)!
-        let startHour = cal.component(.hour,   from: fire)
-        let startMin  = cal.component(.minute, from: fire)
-
-        var endHour = cal.component(.hour,   from: endCandidate)
-        var endMin  = cal.component(.minute, from: endCandidate)
-
-        if cal.isDate(endCandidate, inSameDayAs: fire) == false {
-            endHour = 23; endMin = 59
-        }
-
-        let intervalStart = DateComponents(hour: startHour, minute: startMin, second: 0)
-        let intervalEnd   = DateComponents(hour: endHour,   minute: endMin,   second: 0)
-
+        let interval = monitoringSchedule(fire: fire, repeating: !schedule.repeatWeekdays.isEmpty)
         do {
             guard accountBoundaryIsQuiesced == false else {
                 clearArmMarkersAndStop()
                 return
             }
-            try center.startMonitoring(
-                JNActivityName.interval,
-                during: DeviceActivitySchedule(
-                    intervalStart: intervalStart,
-                    intervalEnd: intervalEnd,
-                    repeats: !schedule.repeatWeekdays.isEmpty
-                )
-            )
-            SCHED.info("ARM ✅ fire=\(fire.timeIntervalSince1970, privacy: .public) start=\(startHour):\(startMin) end=\(endHour):\(endMin) repeats=\(!schedule.repeatWeekdays.isEmpty)")
+            try center.startMonitoring(JNActivityName.interval, during: interval)
+            SCHED.info("ARM ✅ fire=\(fire.timeIntervalSince1970, privacy: .public) repeats=\(interval.repeats)")
         } catch {
+            clearArmMarkersAndStop()
             BRIDGE_LOG.error("ARM ❌ \(String(describing: error), privacy: .public)")
         }
     }
@@ -203,7 +184,8 @@ enum DeviceActivityBridge {
     private static func pickEarliestEnabled(
         _ schedules: [Schedule],
         allModes: [Mode],
-        now: Date = Date()
+        now: Date,
+        registeredIn suite: UserDefaults
     ) -> (schedule: Schedule, fire: Date)? {
         var modeTargetValidity: [UUID: Bool] = [:]
         for mode in allModes {
@@ -221,8 +203,7 @@ enum DeviceActivityBridge {
         guard !enabled.isEmpty else { return nil }
         var best: (Schedule, Date)? = nil
         for s in enabled {
-            let f = nextFireDate(for: s, now: now)
-            guard f > now else { continue }
+            guard let f = nextFireDate(for: s, now: now, registeredIn: suite) else { continue }
             if let cur = best {
                 if f < cur.1 { best = (s, f) }
             } else {
@@ -234,8 +215,7 @@ enum DeviceActivityBridge {
 
     /// Coalesced, idempotent rebalance. Safe to call many times; it will arm at most once.
     static func rebalanceArming(schedules: [Schedule], allModes: [Mode], isSessionRunning: Bool? = nil) {
-        // Double-guard: param OR shared flag
-        let running = isSessionRunning ?? JNShared.suite.bool(forKey: SharedKeys.isAppsBlockedKey)
+        let running = StrictMode.sessionRunning(in: JNShared.suite, local: isSessionRunning == true)
         if running {
             BRIDGE_LOG.info("REBALANCE ⏸️ session active → skip arming")
             return
@@ -263,6 +243,14 @@ enum DeviceActivityBridge {
         }
     }
 
+    /// The weekdays control both DeviceActivity's repeat flag and the extension's day filter.
+    static func registrationMatches(_ schedule: Schedule, fire: Date, in suite: UserDefaults) -> Bool {
+        guard suite.string(forKey: SharedKeys.activeScheduleIdKey) == schedule.id.uuidString,
+              suite.integer(forKey: SharedKeys.plannedStartKey) == Int(fire.timeIntervalSince1970),
+              let weekdays = suite.array(forKey: SharedKeys.allowedWeekdaysKey) as? [Weekday] else { return false }
+        return Set(weekdays) == Set(schedule.repeatWeekdays)
+    }
+
     private static func _rebalanceArmingCoalesced(schedules: [Schedule], allModes: [Mode]) {
         guard accountBoundaryIsQuiesced == false else {
             BRIDGE_LOG.info("REBALANCE ⏸️ account deletion boundary is quiesced")
@@ -272,23 +260,18 @@ enum DeviceActivityBridge {
         let now = Date()
         let suite = JNShared.suite
 
+        guard FocusSessionTransition.canStart(in: suite) else { return }
+
         // Pick candidate
-        guard let pick = pickEarliestEnabled(schedules, allModes: allModes, now: now) else {
+        guard let pick = pickEarliestEnabled(schedules, allModes: allModes, now: now, registeredIn: suite) else {
             // Nothing to arm → ensure we’re stopped and cleared.
             clearArmMarkersAndStop()
             return
         }
 
-        let desiredEpoch = Int(pick.fire.timeIntervalSince1970)
-        let plannedEpoch = suite.integer(forKey: SharedKeys.plannedStartKey)
-        let activeIdStr  = suite.string(forKey: SharedKeys.activeScheduleIdKey)
-        let alreadySame  = (activeIdStr == pick.schedule.id.uuidString) && (plannedEpoch == desiredEpoch)
-
-        // Idempotency: if planned matches what we’d arm, do nothing.
-        if alreadySame {
+        if registrationMatches(pick.schedule, fire: pick.fire, in: suite) {
             // 🔄 Refresh selection even when schedule/time didn't change
             if let mode = allModes.first(where: { $0.id == pick.schedule.modeId }) {
-                let suite = JNShared.suite
                 let currentModeId = suite.string(forKey: SharedKeys.activeModeIdKey)
                 var needsUpdate = (currentModeId != mode.id.uuidString)
 
@@ -297,9 +280,12 @@ enum DeviceActivityBridge {
                     if oldData != newData { needsUpdate = true }
                     if needsUpdate {
                         guard accountBoundaryIsQuiesced == false else { return }
-                        suite.set(newData, forKey: SharedKeys.selectionDataKey)
-                        suite.set(mode.id.uuidString, forKey: SharedKeys.activeModeIdKey)
-                        suite.synchronize()
+                        FocusSessionTransition.coordinated(in: suite) {
+                            guard FocusSessionTransition.canStart(in: suite),
+                                  registrationMatches(pick.schedule, fire: pick.fire, in: suite) else { return }
+                            suite.set(newData, forKey: SharedKeys.selectionDataKey)
+                            suite.set(mode.id.uuidString, forKey: SharedKeys.activeModeIdKey)
+                        }
                         guard accountBoundaryIsQuiesced == false else {
                             clearArmMarkersAndStop()
                             return
@@ -317,7 +303,7 @@ enum DeviceActivityBridge {
         center.stopMonitoring([JNActivityName.interval])
 
         // Arm with the computed fire (respecting minLeadSeconds).
-        sync(schedule: pick.schedule, allModes: allModes, overrideFire: pick.fire)
+        sync(schedule: pick.schedule, allModes: allModes, fire: pick.fire)
     }
 
     // MARK: Manual stop for a specific schedule (used when explicitly disabling)

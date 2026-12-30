@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="200" viewBox="0 0 250 200">
+  <defs><clipPath id="ec-ridge"><rect x="1" y="1" width="248" height="198" rx="22"/></clipPath></defs>
+  <g clip-path="url(#ec-ridge)">
+    <rect x="0" y="0" width="250" height="200" fill="#fff1d2"/>
+    <circle cx="181" cy="72" r="32" fill="#fa8153"/>
+    <path d="M-5 125Q35 138 88 93Q141 139 260 121V205H-5Z" fill="#92bb9a"/>
+    <path d="M-2 137Q43 124 90 144T251 166V204H-2Z" fill="#2f6959"/>
+    <path d="M250 114C188 107 155 118 88 150Q32 170-2 169V205H251Z" fill="#568468"/>
+    <path d="M160 120c-105 20 24 19-28 44-23 11-27 21-40 36h48c1-32 58-43 31-53-33-12-55-12-11-27Z" fill="#fff4d5"/>
+  </g>
+</svg>

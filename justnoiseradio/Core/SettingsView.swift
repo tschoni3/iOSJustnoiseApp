@@ -3,28 +3,38 @@
 //
 
 import SwiftUI
-import StoreKit
-import UIKit
-import Supabase
 
 struct SettingsView: View {
+    enum Page: Hashable { case strictMode, guide, emergency, account, help }
+
     @EnvironmentObject var nfcViewModel: NFCViewModel
-    @EnvironmentObject var signalStore: SignalStore
     @EnvironmentObject var subscriptionManager: SubscriptionManager
     @EnvironmentObject var authSessionStore: AuthSessionStore
     @Environment(\.presentationMode) var presentationMode
-    
-    @AppStorage("userName") var userName: String = ""
-    @AppStorage("userLanguage") var userLanguage: String = "Auto detect"
+    @Environment(\.scenePhase) private var scenePhase
+
+    @AppStorage(SharedKeys.strictModeKey, store: JNShared.suite) private var strictMode = false
     @State private var showIntroduction = false
-    @AppStorage("showPostSessionJournalPrompt") private var showPostSessionJournalPrompt: Bool = true
-    
-    @State private var showEmergencyConfirm = false
+    #if JN_FIRST_SESSION_REVIEW
+    // Opt-in on the local review build only. Never change onboarding or pairing flags.
+    var onTryFirstSession: (() -> Void)? = nil
+
+    private var canTryFirstSession: Bool {
+        !nfcViewModel.isAppsBlocked && !nfcViewModel.scanningZap
+            && nfcViewModel.selectedMode?.selectedApps.hasBlockingTargets == true
+    }
+    #endif
+    @State var path: [Page] = []
+    @State private var protection = SettingsProtectionFlow()
 
     // Delete state
     @State private var showDeleteConfirm = false
+    @State private var showDeleteGemsConfirm = false
+    @State private var gemsAccountID: UUID?
     @State private var isDeleting = false
     @State private var deleteError: String?
+
+    private var accountID: UUID? { authSessionStore.state.authenticatedAccount?.id }
 
     private var email: String {
         authSessionStore.state.authenticatedAccount?.email ?? "Not Available"
@@ -36,197 +46,199 @@ struct SettingsView: View {
     private let deleter = AccountDeletionService(
         functionURL: SupabaseManager.shared.deleteAccountFunctionURL
     )
-    
-    // MARK: - URLs
-    private let urlAboutUs   = URL(string: "https://store.justnoise.shop/pages/about-us")!
-    private let urlPrivacy   = URL(string: "https://store.justnoise.shop/policies/privacy-policy")!
-    private let urlTerms     = URL(string: "https://store.justnoise.shop/policies/terms-of-service")!
-    private let urlCommunity = URL(string: "https://www.skool.com/momentum-hub-4710")!
-    
+
+    private enum HelpLink {
+        static let feedback = URL(string: "https://justnoise.featurebase.app/")!
+        static let review = URL(string: "https://apps.apple.com/app/id6740924409?action=write-review")!
+        static let about = URL(string: "https://justnoise.shop/pages/about-us")!
+        static let privacy = URL(string: "https://justnoise.shop/policies/privacy-policy")!
+        static let terms = URL(string: "https://justnoise.shop/policies/terms-of-service")!
+    }
+
     var body: some View {
-        NavigationView {
-            Form {
-                // 1) ACCOUNT
-                Section(header: Text("ACCOUNT")) {
-                    HStack {
-                        Label("Name", systemImage: "person.fill")
-                        Spacer()
-                        TextField("Enter your name", text: $userName)
-                            .multilineTextAlignment(.trailing)
-                            .foregroundColor(.blue)
-                    }
-                    HStack {
-                        Label("Email", systemImage: "envelope.fill")
-                        Spacer()
-                        Text(email).foregroundColor(.blue)
-                    }
-                    HStack {
-                        Label("Subscription", systemImage: "plus.square.fill")
-                        Spacer()
-                        Text(subscriptionStatus).foregroundColor(.blue)
-                    }
-                    HStack {
-                        Label("Language", systemImage: "globe")
-                        Spacer()
-                        Picker("", selection: $userLanguage) {
-                            Text("Auto").tag("")
-                            Text("English").tag("en")
-                            Text("Deutsch").tag("de")
-                            Text("Español").tag("es")
-                        }
-                        .pickerStyle(MenuPickerStyle())
-                        .foregroundColor(.blue)
-                    }
-                }
-                
-                if AppFeatures.captureEnabled {
-                    // 2) PREFERENCES (PROMPTS)
-                    Section(header: Text("PREFERENCES")) {
-                        Toggle(isOn: $showPostSessionJournalPrompt) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Post-session journaling prompt")
-                                Text("Show the reflection prompt after ending a session")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                }
-                
-                // 3) ONBOARDING
-                Section(header: Text("ONBOARDING")) {
-                    Button {
-                        showIntroduction = true
-                    } label: {
-                        Label("Watch introduction", systemImage: "play.circle")
-                    }
-                }
-
-                .fullScreenCover(isPresented: $showIntroduction) {
-                    OnboardingVideoOverlay()
-                }
-
-                // 4) SUPPORT
-                Section(header: Text("SUPPORT")) {
-                    Button {
-                        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                            AppStore.requestReview(in: windowScene)
-                        }
-                    } label: {
-                        Label("Write a Review", systemImage: "bubble.left.and.bubble.right.fill")
-                    }
-                    Link(destination: urlCommunity) {
-                        Label("Community", systemImage: "person.3.fill")
-                    }
-                }
-                
-                // 5) ABOUT
-                Section(header: Text("ABOUT JUSTNOISE")) {
-                    Link(destination: urlAboutUs) {
-                        Label("About us", systemImage: "info.circle.fill")
-                    }
-                    Link(destination: urlPrivacy) {
-                        Label("Privacy Policy", systemImage: "lock.fill")
-                    }
-                    Link(destination: urlTerms) {
-                        Label("Terms of Use", systemImage: "doc.text.fill")
-                    }
-                }
-                
-                // 6) EMERGENCY
-                Section(header: Text("EMERGENCY")) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Emergency Unzap").font(.headline)
-                        Text("Use this if you lost your Zap. Each use consumes a token. \(nfcViewModel.emergencyUnzapCount) left.")
-                            .font(.caption)
-                            .foregroundColor(.gray)
-                        Button(action: { showEmergencyConfirm = true }) {
-                            Text("Use Emergency Unzap").frame(maxWidth: .infinity)
-                        }
-                        .disabled(nfcViewModel.emergencyUnzapCount == 0)
-                        .foregroundColor(.white)
-                        .padding()
-                        .background(nfcViewModel.emergencyUnzapCount > 0 ? Color.red : Color.gray)
-                        .cornerRadius(8)
-                        .alert(isPresented: $showEmergencyConfirm) {
-                            Alert(
-                                title: Text("Confirm Emergency Unzap"),
-                                message: Text("This will use one of your emergency tokens (\(nfcViewModel.emergencyUnzapCount) left). Do you want to continue?"),
-                                primaryButton: .destructive(Text("Yes, Unzap")) {
-                                    nfcViewModel.useEmergencyUnzap()   // ← plain call, no $
-                                },
-                                secondaryButton: .cancel()
-                            )
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                
-                
-
-                // 7) DANGER ZONE — Delete Account
-                Section(footer:
-                    Text("Permanently deletes your account and personal data. This cannot be undone.")
-                        .foregroundColor(.secondary)
-                ) {
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("Delete Account", systemImage: "trash.fill")
-                    }
-                    .disabled(isDeleting)
-                    .alert("Delete Account?", isPresented: $showDeleteConfirm) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Delete", role: .destructive) { Task { await deleteAccountFlow() } }
-                    } message: {
-                        Text("This action is permanent and cannot be undone.")
-                    }
-                }
-                
-                // 8) SIGN OUT
+        NavigationStack(path: $path) {
+            SettingsList("Settings") {
                 Section {
-                    Button("Sign out") {
-                        Task {
-                            do {
-                                try await SupabaseManager.shared.signOut()
-                            } catch {
-                                print("Error during sign out: \(error)")
-                            }
-                        }
+                    NavigationLink(value: Page.strictMode) {
+                        LabeledContent("Strict Mode", value: strictMode ? "On" : "Off")
                     }
-                    .foregroundColor(.red)
+
+                    NavigationLink(value: Page.emergency) {
+                        LabeledContent("Emergency Unzap", value: "\(nfcViewModel.emergencyUnzapCount) left")
+                    }
+                }
+
+                Section {
+                    NavigationLink(value: Page.account) {
+                        LabeledContent("Account and data", value: subscriptionStatus)
+                    }
+
+                    Button { showIntroduction = true } label: {
+                        SettingsActionLabel("Watch introduction", symbol: "play.circle")
+                    }
+
+                    #if JN_FIRST_SESSION_REVIEW
+                    if let onTryFirstSession {
+                        Button {
+                            guard canTryFirstSession else { return }
+                            onTryFirstSession()
+                        } label: {
+                            SettingsActionLabel("Try first session", symbol: "chevron.forward")
+                        }
+                        .disabled(!canTryFirstSession)
+                    }
+                    #endif
+
+                    NavigationLink("Help and about", value: Page.help)
                 }
             }
-            .navigationTitle("Settings")
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .strictMode:
+                    SettingsList("Strict Mode") {
+                        StrictModeSection(running: nfcViewModel.isAppsBlocked, protection: $protection) {
+                            path.append(.guide)
+                        }
+                    }
+                case .guide:
+                    SettingsProtectionGuide(protection: $protection, running: nfcViewModel.isAppsBlocked)
+                case .emergency:
+                    EmergencyUnzapInfo(remaining: nfcViewModel.emergencyUnzapCount)
+                case .account:
+                    accountPage
+                case .help:
+                    helpPage
+                }
+            }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") {
                         presentationMode.wrappedValue.dismiss()
                     }
+                    .labelStyle(.iconOnly)
+                    .tint(.white)
                 }
             }
-            .alert("Error", isPresented: .constant(deleteError != nil)) {
-                Button("OK") { deleteError = nil }
-            } message: { Text(deleteError ?? "") }
+            .fullScreenCover(isPresented: $showIntroduction) {
+                OnboardingVideoOverlay()
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onChange(of: accountID, initial: true) { _, owner in
+            showDeleteConfirm = false
+            showDeleteGemsConfirm = false
+            gemsAccountID = owner.flatMap { id in
+                (try? EchoGemStore(accountID: id).hasSavedGems()) == true ? id : nil
+            }
+        }
+        .alert("Error", isPresented: .constant(deleteError != nil)) {
+            Button("OK") { deleteError = nil }
+        } message: { Text(deleteError ?? "") }
+        // Keep the one-shot return scoped to the Settings sheet, including the trip to Shortcuts.
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { protection.check.returnedToGuide() }
+        }
+        .onDisappear { protection.reset() }
+    }
+
+    private var accountPage: some View {
+        SettingsList("Account and data") {
+            Section {
+                LabeledContent("Email", value: email)
+                    .fixedSize(horizontal: false, vertical: true)
+                LabeledContent("Subscription", value: subscriptionStatus)
+            }
+
+            Section {
+                Button("Sign out") {
+                    Task {
+                        do {
+                            try await SupabaseManager.shared.signOut()
+                        } catch {
+                            print("Error during sign out: \(error)")
+                        }
+                    }
+                }
+                .foregroundStyle(.red)
+                .disabled(isDeleting)
+            }
+
+            if let owner = gemsAccountID, owner == accountID {
+                Section {
+                    Button("Delete Saved Gems", role: .destructive) {
+                        showDeleteGemsConfirm = true
+                    }
+                    .disabled(isDeleting)
+                    .alert("Delete Saved Gems?", isPresented: $showDeleteGemsConfirm) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Delete Gems", role: .destructive) { deleteGems(for: owner) }
+                    } message: {
+                        Text("This permanently removes all Gems saved for this account on this iPhone.")
+                    }
+                }
+            }
+
+            Section {
+                Button("Delete Account", role: .destructive) {
+                    showDeleteConfirm = true
+                }
+                .disabled(isDeleting || accountID == nil)
+                .alert("Delete Account?", isPresented: $showDeleteConfirm, presenting: accountID) { owner in
+                    Button("Cancel", role: .cancel) {}
+                    Button("Delete", role: .destructive) { Task { await deleteAccountFlow(for: owner) } }
+                } message: { _ in
+                    Text("This action is permanent and cannot be undone.")
+                }
+            } footer: {
+                Text("Permanently deletes your account and personal data. This cannot be undone.")
+            }
+        }
+    }
+
+    private var helpPage: some View {
+        SettingsList("Help and about") {
+            Section {
+                Link(destination: HelpLink.feedback) {
+                    SettingsActionLabel("Feedback & feature requests", symbol: "bubble.left.and.bubble.right")
+                }
+                Link(destination: HelpLink.review) {
+                    SettingsActionLabel("Write a Review", symbol: "star")
+                }
+            }
+            Section {
+                Link(destination: HelpLink.about) { SettingsActionLabel("About us") }
+                Link(destination: HelpLink.privacy) { SettingsActionLabel("Privacy Policy") }
+                Link(destination: HelpLink.terms) { SettingsActionLabel("Terms of Use") }
+            }
         }
     }
 
     // MARK: - Delete Flow
     @MainActor
-    private func deleteAccountFlow() async {
-        guard !isDeleting else { return }
+    private func deleteGems(for owner: UUID) {
+        guard !isDeleting, owner == accountID else { return }
+        do {
+            try EchoGemStore(accountID: owner).removeAll()
+            gemsAccountID = nil
+            NotificationCenter.default.post(name: .echoGemsCleared, object: owner)
+        } catch {
+            deleteError = "Couldn’t remove your saved Gems. Please try again."
+        }
+    }
+
+    @MainActor
+    private func deleteAccountFlow(for owner: UUID) async {
+        guard !isDeleting, owner == accountID else { return }
         isDeleting = true
         defer { isDeleting = false }
 
         do {
-            let token = await SupabaseManager.shared.currentAccessToken()
+            let token = await SupabaseManager.shared.currentAccessToken(for: owner)
+            guard owner == accountID else { return }
             let coordinator = AccountDeletionCoordinator(
                 remoteDeleter: deleter,
                 cleaner: LocalAccountDataCleaner(),
-                systemEffects: LiveAccountDeletionSystemEffects(
-                    nfcViewModel: nfcViewModel,
-                    signalStore: signalStore
-                ),
+                systemEffects: LiveAccountDeletionSystemEffects(nfcViewModel: nfcViewModel),
                 identityResetter: LiveAccountDeletionIdentityResetter(),
                 authSignOut: LiveAccountDeletionAuthSignOut(),
                 setSignedOut: {
@@ -234,7 +246,7 @@ struct SettingsView: View {
                 }
             )
 
-            try await coordinator.deleteAccount(accessToken: token)
+            try await coordinator.deleteAccount(accountID: owner, accessToken: token)
             presentationMode.wrappedValue.dismiss()
         } catch {
             deleteError = error.localizedDescription
@@ -242,11 +254,92 @@ struct SettingsView: View {
     }
 }
 
+struct SettingsList<Content: View>: View {
+    let title: LocalizedStringKey
+    let content: Content
+
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        List {
+            content
+                .listRowBackground(Color(white: 0.105))
+                .listRowSeparatorTint(.white.opacity(0.10))
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(16)
+        .environment(\.defaultMinListRowHeight, 56)
+        .scrollContentBackground(.hidden)
+        .background(Color(white: 0.043).ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
+    }
+}
+
+private struct SettingsActionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    init(_ title: LocalizedStringKey, symbol: String = "arrow.up.right") {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(.white)
+            Spacer(minLength: 0)
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct EmergencyUnzapInfo: View {
+    let remaining: Int
+    @ScaledMetric(relativeTo: .largeTitle) private var digitSize: CGFloat = 96
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 4) {
+                    Text(remaining, format: .number)
+                        .font(ZapTimerFont.font(size: digitSize))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    Text(remaining == 1 ? "token left" : "tokens left")
+                        .font(.title2.weight(.semibold))
+                }
+                .accessibilityElement(children: .combine)
+                Text("Lost your Zap? Tap the life preserver during an active session to stop it. Use one token or, if none remain, solve three math problems.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 320)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 40)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(white: 0.043).ignoresSafeArea())
+        .navigationTitle("Emergency Unzap")
+        .navigationBarTitleDisplayMode(.large)
+    }
+}
+
 struct SettingsView_Previews: PreviewProvider {
-    static var previews: some View {
-        SettingsView()
+    static var previews: some View { preview() }
+
+    @MainActor
+    static func preview(path: [SettingsView.Page] = []) -> some View {
+        SettingsView(path: path)
             .environmentObject(NFCViewModel())
-            .environmentObject(SignalStore())
             .environmentObject(SubscriptionManager())
             .environmentObject(
                 AuthSessionStore(

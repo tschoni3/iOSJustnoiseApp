@@ -23,71 +23,15 @@ extension SupabaseManager {
     func signOut() async throws {
         try await client.auth.signOut()
     }
-    
-    // Request a password reset email with a custom redirect
-    func resetPassword(for email: String, redirectTo: String) async throws {
-        guard let authURL = URL(string: "\(self.supabaseURL.absoluteString)/auth/v1/recover") else {
-            throw URLError(.badURL)
-        }
-        
-        var request = URLRequest(url: authURL)
-        request.httpMethod = "POST"
-        let body: [String: Any] = [
-            "email": email,
-            "redirect_to": redirectTo
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        request.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.addValue(self.supabaseKey, forHTTPHeaderField: "apikey")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw NSError(domain: "ResetPassword", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-        if httpResponse.statusCode != 200 {
-            let message = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(domain: "ResetPassword", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
-        }
-    }
-    
-    // Final step to update the password once user has the token
-    func updatePassword(with token: String, newPassword: String) async throws {
-        guard let updateURL = URL(string: "\(self.supabaseURL.absoluteString)/auth/v1/reset") else {
-            throw URLError(.badURL)
-        }
-        var request = URLRequest(url: updateURL)
-        request.httpMethod = "POST"
-        let body: [String: Any] = [
-            "type": "recovery",
-            "access_token": token,
-            "password": newPassword
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        request.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.addValue(self.supabaseKey, forHTTPHeaderField: "apikey")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw NSError(domain: "UpdatePassword", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-        if httpResponse.statusCode != 200 {
-            let message = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(domain: "UpdatePassword", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
-        }
-    }
 }
 
 // MARK: - Helpers for deletion flow (append to SupabaseManager.swift)
 extension SupabaseManager {
-    /// Fresh access token (handles SDK differences).
-    func currentAccessToken() async -> String? {
-        if let session = try? await client.auth.session {
-            return session.accessToken        // non-optional in newer SDKs
-        }
-        if let session = client.auth.currentSession {
-            return session.accessToken
-        }
-        return nil
+    /// Keep the remote deletion token and the local cleanup target on the same account.
+    func currentAccessToken(for accountID: UUID) async -> String? {
+        let session = (try? await client.auth.session) ?? client.auth.currentSession
+        guard let session, session.user.id == accountID else { return nil }
+        return session.accessToken
     }
 
     /// Centralized Edge Function URL

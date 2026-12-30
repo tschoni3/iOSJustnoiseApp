@@ -1,8 +1,8 @@
 // ContentView.swift
 
 import SwiftUI
+import StoreKit
 import FamilyControls
-import ManagedSettings
 import Combine
 import UIKit
 
@@ -11,311 +11,132 @@ struct AlertItem: Identifiable {
     let title: Text
     let message: Text?
     let dismissAction: (() -> Void)?
+    var retryScan: (() -> Void)?
 }
 
-enum MainTab: Hashable {
-    case zap
-    case capture
-}
-
-struct MainTabView: View {
-    @State private var selectedTab: MainTab = .zap
-
-    init() {
-        if AppFeatures.captureEnabled {
-            configureTabBarAppearance()
-        }
-    }
-
-    var body: some View {
-        if AppFeatures.captureEnabled {
-            captureEnabledTabs
-        } else {
-            ContentView(selectedTab: $selectedTab)
-        }
-    }
-
-    private var captureEnabledTabs: some View {
-        TabView(selection: $selectedTab) {
-            ContentView(selectedTab: $selectedTab)
-            .tabItem {
-                Label("Zap", systemImage: "bolt.horizontal")
-                    .environment(\.symbolVariants, selectedTab == .zap ? .fill : .none)
-            }
-            .tag(MainTab.zap)
-
-            SignalTabView()
-            .tabItem {
-                Image(selectedTab == .capture ? "SignalTabFilled" : "SignalTabOutline")
-                    .renderingMode(.template)
-                Text("Capture")
-            }
-            .tag(MainTab.capture)
-        }
-    }
-
-    private func configureTabBarAppearance() {
-        let appearance = UITabBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 0.98)
-        appearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
-
-        let selectedColor = UIColor.white
-        let normalColor = UIColor.white.withAlphaComponent(0.3)
-        let appearances = [
-            appearance.stackedLayoutAppearance,
-            appearance.inlineLayoutAppearance,
-            appearance.compactInlineLayoutAppearance
-        ]
-
-        appearances.forEach { itemAppearance in
-            itemAppearance.selected.iconColor = selectedColor
-            itemAppearance.selected.titleTextAttributes = [.foregroundColor: selectedColor]
-            itemAppearance.normal.iconColor = normalColor
-            itemAppearance.normal.titleTextAttributes = [.foregroundColor: normalColor]
-        }
-
-        UITabBar.appearance().standardAppearance = appearance
-        UITabBar.appearance().scrollEdgeAppearance = appearance
-        UITabBar.appearance().tintColor = selectedColor
-        UITabBar.appearance().unselectedItemTintColor = normalColor
-    }
-}
-
-private struct SignalTabView: View {
-    @EnvironmentObject private var nfcViewModel: NFCViewModel
-    @State private var activeSheet: SignalTabSheet?
-
-    private enum SignalTabSheet: Identifiable {
-        case sessionHistory
-        case schedules
-
-        var id: Int { hashValue }
-    }
-
-    var body: some View {
-        NavigationStack {
-            SignalTapeView()
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button { activeSheet = .schedules } label: {
-                            Image(systemName: "calendar")
-                                .imageScale(.large)
-                                .foregroundColor(.white)
-                        }
-                    }
-
-                    ToolbarItem(placement: .principal) {
-                        JustnoiseToolbarLogo()
-                    }
-
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button { activeSheet = .sessionHistory } label: {
-                            HistoryToolbarIcon()
-                        }
-                    }
-                }
-                .sheet(item: $activeSheet) { sheet in
-                    switch sheet {
-                    case .sessionHistory:
-                        SessionHistoryView()
-                            .environmentObject(nfcViewModel)
-                            .presentationDetents([.large])
-                    case .schedules:
-                        SchedulesView()
-                            .environmentObject(nfcViewModel)
-                            .presentationDetents([.medium, .large])
-                    }
-                }
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbarTitleDisplayMode(.inline)
-        }
-        .environmentObject(nfcViewModel)
-    }
-}
-
-private struct JustnoiseToolbarLogo: View {
+struct JustnoiseToolbarLogo: View {
     var foregroundColor: Color = .white
+    var height: CGFloat = 15
 
     var body: some View {
         Image("Justnoise_logo_nav")
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .frame(height: 15)
+            .frame(height: height)
             .foregroundColor(foregroundColor)
     }
 }
 
-private struct HistoryToolbarIcon: View {
-    var body: some View {
-        Image(systemName: "circle.grid.2x2.fill")
-            .imageScale(.large)
-            .foregroundColor(.white)
-    }
-}
-
-enum JustnoiseHeroMetrics {
-    static let titleFontSize: CGFloat = 50
-    static let subtitleFontSize: CGFloat = 48
-    static let containerHeight: CGFloat = 118
-    static let topPadding: CGFloat = 8
-    static let horizontalPadding: CGFloat = 24
-    static let zapButtonSlotSize: CGFloat = 240
-    static let zapButtonImageSize: CGFloat = 220
-    static let zapStateSlotHeight: CGFloat = 84
-    static let zapTopInset: CGFloat = 0
-    static let zapStateSlotSpacing: CGFloat = 26
-    static let zapBottomButtonPadding: CGFloat = 12
-    static let zapBottomActionReservedHeight: CGFloat = 132
-    static let zapHeroToButtonMinGap: CGFloat = 48
-    static let zapHeroToButtonMaxGap: CGFloat = 88
-}
-
-struct JustnoiseHeroHeader: View {
-    let title: String
-    let subtitle: String
-    let titleColor: Color
-    let subtitleColor: Color
-    var subtitleFontSize: CGFloat = JustnoiseHeroMetrics.subtitleFontSize
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: -8) {
-            Text(title)
-                .font(.system(size: JustnoiseHeroMetrics.titleFontSize, weight: .heavy))
-                .foregroundColor(titleColor)
-                .minimumScaleFactor(0.7)
-
-            Text(subtitle)
-                .font(.system(size: subtitleFontSize, weight: .black))
-                .foregroundColor(subtitleColor)
-                .minimumScaleFactor(0.72)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct JustnoiseHeroSection: View {
-    let title: String
-    let subtitle: String
-    let titleColor: Color
-    let subtitleColor: Color
-    var subtitleFontSize: CGFloat = JustnoiseHeroMetrics.subtitleFontSize
-
-    var body: some View {
-        JustnoiseHeroHeader(
-            title: title,
-            subtitle: subtitle,
-            titleColor: titleColor,
-            subtitleColor: subtitleColor,
-            subtitleFontSize: subtitleFontSize
-        )
-        .frame(
-            maxWidth: .infinity,
-            minHeight: JustnoiseHeroMetrics.containerHeight,
-            maxHeight: JustnoiseHeroMetrics.containerHeight,
-            alignment: .topLeading
-        )
-        .padding(.top, JustnoiseHeroMetrics.topPadding)
-        .padding(.horizontal, JustnoiseHeroMetrics.horizontalPadding)
-    }
-}
-
 struct ContentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var nfcViewModel: NFCViewModel
-    @Binding var selectedTab: MainTab
+    #if ECHO_ENABLED
+    @EnvironmentObject private var auth: AuthSessionStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var echo = EchoHost()
+    @ObservedObject private var echoGate = EchoReturnGate.shared
+    @State private var echoOrigin = CGPoint.zero
+    @State private var checkedForeground = false
+
+    private var identity: EchoIdentity? {
+        nfcViewModel.echoIdentity(accountID: auth.state.authenticatedAccount?.id)
+    }
+
+    private var showingEcho: Bool { echo.session?.presented == true }
+
+    private var canInvite: Bool {
+        scenePhase == .active && checkedForeground && authorizationStatus.allowsBlocking
+            && !showingEcho && !showFirstZapGuide && !showCoachMarks && !showStartFirstSessionPrompt && !showSessionComplete
+            && activeSheet == nil && nfcViewModel.activeAlert == nil && !nfcViewModel.scanningZap
+    }
+
+    private var echoRubEntry: EchoRubEntry? {
+        guard canInvite, let key = identity, echoGate.exhausted != key else { return nil }
+        return EchoRubEntry(identity: key) { origin in
+            // A scan, account change or background transition can interrupt the reveal.
+            guard canInvite, identity == key, echoGate.exhausted != key else { return }
+            echoOrigin = origin
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) {
+                echo.open(key) { [weak auth, weak nfcViewModel] in
+                    nfcViewModel?.echoIdentity(accountID: auth?.state.authenticatedAccount?.id) == key
+                }
+            }
+        }
+    }
+    #endif
     @State private var authorizationStatus = AuthorizationCenter.shared.authorizationStatus
 
-    // Keep the enum private
-    enum ActiveSheet: Identifiable {
-        case appControl, sessionHistory, schedules
-        var id: Int { hashValue }
+    enum ActiveSheet: Identifiable, Hashable {
+        case appControl, modeTargets(UUID), newMode, settings
+        var id: Self { self }
     }
 
     @State private var activeSheet: ActiveSheet?
-    @State private var mirrorCancellable: AnyCancellable?   // ⬅️ timer
-    @State private var showNoiseRewind = false
+    @State private var selectedTab: MainTab = .home
+    @State private var mirrorCancellable: AnyCancellable?
     @State private var showSessionComplete = false
+    @State private var completionDraft: Schedule?
     @State private var completedSessionDuration: TimeInterval = 0
+    @State private var completedByEmergency = false
+    @State private var requestsReviewOnCompletion = false
+    @State private var completedSessionModeIndex = 0
     @State private var completedSessionModeName: String = "Focus"
 
     // MARK: - Coach Marks
     @AppStorage("hasCompletedCoachMarks") private var hasCompletedCoachMarks: Bool = false
     @State private var showCoachMarks = false
     @State private var coachStep = 0
-    
 
-
-    enum TourPhase { case extendedPreStart, extendedRunning, extendedPostStop, extendedFinished, none }
+    enum TourPhase { case preStart, running, none }
     @State private var tourPhase: TourPhase = .none
     @State private var showStartFirstSessionPrompt = false
-    @State private var wasBlocked = false
-    
+    @AppStorage(JNOnboarding.pendingKey) private var pendingSetup = false
+    @State private var firstZapPhase: FirstZapPhase = .closed
+    private var showFirstZapGuide: Bool { firstZapPhase != .closed }
+
     var body: some View {
-        rootStack
-    }
-
-    private var rootStack: some View {
-        NavigationStack {
-            mainScreen()
-                .toolbar { toolbarContent() }
-                .toolbarTitleDisplayMode(.inline)
-                .sheet(item: $activeSheet) { sheet in
-                    contentForSheet(sheet)
+        ZStack {
+            zapColumn()
+        }
+        .background(Color(white: 0.043).ignoresSafeArea())
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: nfcViewModel.isAppsBlocked)
+        .sheet(item: $activeSheet) { sheet in
+            contentForSheet(sheet)
+        }
+        .alert(item: $nfcViewModel.activeAlert) { unifiedAlert in
+            alertForUnified(unifiedAlert)
+        }
+        .sheet(isPresented: $showSessionComplete) {
+            SessionCompleteCard(
+                modeName: completedSessionModeName,
+                duration: completedSessionDuration,
+                draft: completionDraft,
+                modeIndex: completedSessionModeIndex,
+                onDone: {
+                    showSessionComplete = false
+                },
+                wasEmergency: completedByEmergency,
+                requestsReview: requestsReviewOnCompletion,
+                onReviewRequested: {
+                    requestsReviewOnCompletion = false
+                    ReviewPromptStore().recordPrompt(appVersion: ReviewPromptStore.currentAppVersion())
                 }
-                .alert(item: $nfcViewModel.activeAlert) { unifiedAlert in
-                    alertForUnified(unifiedAlert)
-                }
-                .sheet(isPresented: $showSessionComplete) {
-                    SessionCompleteCard(
-                        modeName: completedSessionModeName,
-                        duration: completedSessionDuration,
-                        signalBoost: nfcViewModel.calculateSessionSignalBoost(for: completedSessionDuration),
-                        showsReflectionAction: AppFeatures.captureEnabled,
-                        onReflect: {
-                            routeSessionReflectionToSignal()
-                        },
-                        onDone: {
-                            showSessionComplete = false
-                        }
-                    )
-                    .presentationDetents([.height(360)])
-                }
-                .sheet(isPresented: $showNoiseRewind) {
-                    if let insight = nfcViewModel.weeklyNoiseRewindInsight {
-                        NoiseRewindWeeklyView(insight: insight)
-                            .environmentObject(nfcViewModel)
-                    } else {
-                        VStack(spacing: 16) {
-                            Text("Not enough signal yet.")
-                                .font(.title2.weight(.bold))
-
-                            Text("Complete a few protected sessions to reveal your weekly pattern.")
-                                .font(.body)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
-
-                            Button("Done") {
-                                showNoiseRewind = false
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .padding(.top, 8)
-                        }
-                        .padding(28)
-                    }
-                }
-                .alert("Start your first session now?", isPresented: $showStartFirstSessionPrompt) {
-                    Button("Not now", role: .cancel) { tourPhase = .none }
-                    Button("Yes, guide me") {
-                        tourPhase = .extendedPreStart
-                        coachStep = 0
-                        showCoachMarks = true
-                    }
-                } message: {
-                    Text("We’ll guide you to pick a mode, start, stop, and review it in History.")
-                }
+            )
+            .environmentObject(nfcViewModel)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Color(white: 0.11))
+        }
+        .alert("Start your first session now?", isPresented: $showStartFirstSessionPrompt) {
+            Button("Not now", role: .cancel) { tourPhase = .none }
+            Button("Yes, guide me") {
+                selectedTab = .home
+                tourPhase = .preStart
+                coachStep = 0
+                showCoachMarks = true
+            }
+        } message: {
+            Text("We’ll guide you to pick a mode, start, stop, and review it in Timeline.")
         }
         .overlayPreferenceValue(CoachMarkFramesKey.self) { frames in
             let setToShow = CoachMarksFactory.marks(for: tourPhase)
@@ -329,13 +150,69 @@ struct ContentView: View {
                 }
             )
         }
+        .accessibilityHidden(showFirstZapGuide)
+        .allowsHitTesting(!showFirstZapGuide)
+        .overlay {
+            if showFirstZapGuide {
+                FirstZapGuide(
+                    phase: firstZapPhase,
+                    scanning: nfcViewModel.scanningZap,
+                    elapsed: nfcViewModel.elapsedTime,
+                    selection: nfcViewModel.selectedMode?.selectedApps,
+                    scan: {
+                        updateAuthorizationStatus()
+                        if nfcViewModel.isAppsBlocked || authorizationStatus.allowsBlocking {
+                            nfcViewModel.startScanning(purpose: .sessionToggle)
+                        } else {
+                            requestAuthorization()
+                        }
+                    },
+                    close: { firstZapPhase = .closed }
+                )
+            }
+        }
+        #if ECHO_ENABLED
+        .accessibilityHidden(showingEcho)
+        .allowsHitTesting(!showingEcho)
+        .overlay {
+            if let chat = echo.session, chat.presented {
+                if scenePhase == .active && checkedForeground && identity == chat.identity {
+                    EchoView(session: chat)
+                        .privacySensitive()
+                        .transition(reduceMotion ? .identity : .echoReveal(from: echoOrigin))
+                } else {
+                    EchoPalette.paper.ignoresSafeArea()
+                }
+            }
+        }
+        .onChange(of: identity, initial: true) { _, key in echo.reconcile(key) }
+        .onChange(of: authorizationStatus) { _, status in
+            if !status.allowsBlocking { echo.session?.backToZap() }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            checkedForeground = false
+            if phase == .active {
+                updateAuthorizationStatus()
+                mirrorOnceFromAppGroup()
+                echo.reconcile(identity)
+                checkedForeground = true
+            } else if phase == .background {
+                echo.session?.voice.cancel()
+                if echo.session?.activeCard != nil { echo.session?.closeSheet() }
+                echo.session?.cancelAI()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .echoGemsCleared)) { event in
+            if let owner = event.object as? UUID { echo.session?.collectionCleared(for: owner) }
+        }
+        #endif
         .onAppear(perform: onAppear)
-        .onDisappear(perform: onDisappear) // ⬅️ make sure timer is cancelled
+        .onDisappear(perform: onDisappear)
         .onChange(of: AuthorizationCenter.shared.authorizationStatus) { _, newStatus in
             authorizationStatus = newStatus
         }
-        .onChange(of: nfcViewModel.isAppsBlocked) { _, newValue in
-            handleBlockStateChange(newValue)
+        .onChange(of: nfcViewModel.isAppsBlocked) { _, blocked in
+            handleBlockStateChange(blocked)
         }
         .onChange(of: hasCompletedCoachMarks) { _, newValue in
             if newValue == false && !nfcViewModel.isAppsBlocked {
@@ -343,320 +220,121 @@ struct ContentView: View {
                 showStartFirstSessionPrompt = true
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .didReceiveDeepLink)) { note in
-            guard let type = note.userInfo?["type"] as? DeepLinkType else { return }
-            switch type {
-            case .startSession:
-                if let modeId = note.userInfo?["modeId"] as? UUID,
-                   let m = nfcViewModel.modes.first(where: { $0.id == modeId }) {
-                    nfcViewModel.selectedMode = m
-                }
-            case .streakSave:
-                if nfcViewModel.selectedMode == nil {
-                    nfcViewModel.selectedMode = nfcViewModel.modes.first
-                }
-            }
-        }
     }
 }
 
 // MARK: - Top-level UI building blocks
 private extension ContentView {
-    @ViewBuilder
-    func mainScreen() -> some View {
-        ZStack {
-            backgroundColor.ignoresSafeArea()
-            zapColumn()
-            if authorizationStatus == .approved && nfcViewModel.showNoiseRewindCard && !nfcViewModel.isAppsBlocked {
-                noiseRewindReadyOverlay()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .transition(.scale(scale: 0.94).combined(with: .opacity))
-                    .zIndex(4)
-            }
-        }
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: nfcViewModel.showNoiseRewindCard)
+    var selectedModeIndex: Int {
+        nfcViewModel.modes.firstIndex { $0.id == nfcViewModel.selectedMode?.id } ?? 0
     }
-    
+
+    var sessionTransition: AnyTransition {
+        reduceMotion ? .identity : .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.98)),
+                                              removal: .opacity)
+    }
+
     @ViewBuilder
     func zapColumn() -> some View {
-        GeometryReader { geometry in
-            let heroBlockHeight =
-                JustnoiseHeroMetrics.containerHeight +
-                JustnoiseHeroMetrics.topPadding
-            let bottomReservedHeight = max(
-                geometry.safeAreaInsets.bottom + JustnoiseHeroMetrics.zapBottomActionReservedHeight,
-                JustnoiseHeroMetrics.zapBottomActionReservedHeight
-            )
-            let availableFlexibleGap = max(
-                0,
-                geometry.size.height -
-                heroBlockHeight -
-                bottomReservedHeight -
-                JustnoiseHeroMetrics.zapButtonSlotSize -
-                JustnoiseHeroMetrics.zapStateSlotHeight -
-                JustnoiseHeroMetrics.zapStateSlotSpacing
-            )
-            let heroToButtonGap = min(
-                max(
-                    availableFlexibleGap * 0.5,
-                    JustnoiseHeroMetrics.zapHeroToButtonMinGap
-                ),
-                JustnoiseHeroMetrics.zapHeroToButtonMaxGap
-            )
-            let buttonTop = heroBlockHeight + heroToButtonGap
-            let stateSlotTop =
-                buttonTop +
-                JustnoiseHeroMetrics.zapButtonSlotSize +
-                JustnoiseHeroMetrics.zapStateSlotSpacing
-
-            ZStack(alignment: .top) {
-                zapHeader()
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.top, JustnoiseHeroMetrics.zapTopInset)
-
-                scanButton()
-                    .frame(
-                        width: JustnoiseHeroMetrics.zapButtonSlotSize,
-                        height: JustnoiseHeroMetrics.zapButtonSlotSize
-                    )
-                    .padding(.top, buttonTop)
-                    .coachMarkTarget(id: "scan")
-
-                zapStateSlotPlaceholder()
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: JustnoiseHeroMetrics.zapStateSlotHeight,
-                        maxHeight: JustnoiseHeroMetrics.zapStateSlotHeight,
-                        alignment: .top
-                    )
-                    .padding(.top, stateSlotTop)
-
-                if nfcViewModel.isAppsBlocked {
-                    unzapButton()
-                        .padding(.bottom, max(
-                            geometry.safeAreaInsets.bottom + JustnoiseHeroMetrics.zapBottomButtonPadding,
-                            JustnoiseHeroMetrics.zapBottomButtonPadding
-                        ))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    func unzapButton() -> some View {
-        Button {
-            nfcViewModel.startScanning(purpose: .sessionToggle)
-        } label: {
-            Text("Unzap Phone")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(Color.yellow.opacity(0.9))
-                .cornerRadius(30)
-                .padding(.horizontal, 28)
-        }
-    }
-
-    @ViewBuilder
-    func noiseRewindReadyOverlay() -> some View {
-        ZStack(alignment: .center) {
-            Color.black.opacity(0.42)
-                .ignoresSafeArea()
-
-            noiseRewindReadyCard()
-                .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .ignoresSafeArea()
-    }
-
-    @ViewBuilder
-    func noiseRewindReadyCard() -> some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Your Noise Rewind is ready")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-
-                Button {
-                    nfcViewModel.dismissNoiseRewindCardForNow()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white.opacity(0.78))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.10))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text("Review your focus rhythm from the past week. A quiet weekly ritual, not another interruption.")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(.white.opacity(0.62))
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                nfcViewModel.markNoiseRewindSeen()
-                showNoiseRewind = true
-            } label: {
-                HStack(spacing: 8) {
-                    Text("View Rewind")
-                        .font(.system(size: 16, weight: .bold))
-
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 13, weight: .bold))
-                }
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
-                .background(Color(#colorLiteral(red: 0.8667, green: 1.0, blue: 0.0, alpha: 1.0)))
-                .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-        .frame(maxWidth: 360)
-        .background(
-            RoundedRectangle(cornerRadius: 28)
-                .fill(Color.white.opacity(0.08))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
-        )
-        .shadow(color: Color(#colorLiteral(red: 0.8667, green: 1.0, blue: 0.0, alpha: 1.0)).opacity(0.22), radius: 34, x: 0, y: 10)
-        .shadow(color: .black.opacity(0.42), radius: 34, x: 0, y: 22)
-        .overlay(alignment: .topTrailing) {
-            Circle()
-                .fill(Color(#colorLiteral(red: 0.8667, green: 1.0, blue: 0.0, alpha: 1.0)).opacity(0.16))
-                .frame(width: 170, height: 170)
-                .blur(radius: 44)
-                .offset(x: 54, y: -76)
-                .allowsHitTesting(false)
-        }
-        .clipped()
-    }
-    
-    @ViewBuilder
-    func scanButton() -> some View {
-        VStack(spacing: 6) {
-            Image("zap_button")
-                .resizable()
-                .scaledToFit()
-                .frame(
-                    width: JustnoiseHeroMetrics.zapButtonImageSize,
-                    height: JustnoiseHeroMetrics.zapButtonImageSize
+        if nfcViewModel.isAppsBlocked {
+            NavigationStack {
+                ActiveZapHome(
+                    modeName: authorizationStatus.allowsBlocking ? nfcViewModel.selectedMode?.name : nil,
+                    modeIndex: selectedModeIndex,
+                    strict: nfcViewModel.strictModeLocked,
+                    elapsed: nfcViewModel.elapsedTime,
+                    history: nfcViewModel.sessionHistory,
+                    scan: tapZap,
+                    hold: holdZap,
+                    end: { nfcViewModel.startScanning(purpose: .sessionToggle) }
                 )
-                .opacity(1.0)
-                .onTapGesture {
-                    if authorizationStatus == .approved {
-                        nfcViewModel.startScanning(purpose: .sessionToggle)
-                    } else {
-                        requestAuthorization()
-                    }
-                }
-                .onLongPressGesture {
-                    Task {
-                        if !nfcViewModel.isAppsBlocked {
-                            if AuthorizationCenter.shared.authorizationStatus != .approved {
-                                do {
-                                    try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
-                                } catch {
-                                    await MainActor.run {
-                                        nfcViewModel.setError(.unknown(description: "Authorization failed: \(error.localizedDescription)"))
-                                    }
-                                    return
-                                }
-                                if AuthorizationCenter.shared.authorizationStatus != .approved {
-                                    await MainActor.run {
-                                        nfcViewModel.setError(.unknown(description: "Authorization denied. Enable in Settings."))
-                                    }
-                                    return
-                                }
-                            }
-                            nfcViewModel.blockApplications()
-                        }
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder
-    func zapHeader() -> some View {
-        JustnoiseHeroSection(
-            title: zapHeroTitle,
-            subtitle: zapHeroSubtitle,
-            titleColor: foregroundColor,
-            subtitleColor: heroSubtitleColor,
-            subtitleFontSize: JustnoiseHeroMetrics.subtitleFontSize
-        )
-    }
-
-    @ViewBuilder
-    func zapStateSlotPlaceholder() -> some View {
-        if authorizationStatus == .approved && !nfcViewModel.isAppsBlocked {
-            modePickerBlock()
-                .frame(maxWidth: .infinity, alignment: .top)
-        } else if authorizationStatus == .approved,
-                  nfcViewModel.isAppsBlocked,
-                  let modeName = nfcViewModel.selectedMode?.name {
-            Text(modeName)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity, alignment: .top)
+                #if ECHO_ENABLED
+                .environment(\.echoRubEntry, echoRubEntry)
+                #endif
+            }
+            .transition(sessionTransition)
         } else {
-            Color.clear
-        }
-    }
-    
-    @ViewBuilder
-    func modePickerBlock() -> some View {
-        VStack(spacing: 8) {
-            Text("Select a mode")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundColor(Color(#colorLiteral(red: 0.4549, green: 0.4549, blue: 0.4549, alpha: 1)))
-
-            Button {
-                activeSheet = .appControl
-            } label: {
-                HStack(spacing: 2) {
-                    Text(nfcViewModel.selectedMode?.name ?? "Select a Mode")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(Color.black.opacity(0.92))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundColor(Color.black.opacity(0.78))
-                }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .frame(width: 220, height: 38)
-                .background(
-                    Capsule()
-                        .fill(Color.white)
+            MainTabs(selection: tabSelection, settings: {
+                guard canNavigate else { return }
+                activeSheet = .settings
+            }) {
+                IdleZapHome(
+                    authorized: authorizationStatus.allowsBlocking,
+                    modes: nfcViewModel.modes.map { mode in
+                        .init(id: mode.id, name: mode.name, hasTargets: mode.selectedApps.hasBlockingTargets)
+                    },
+                    selectedID: nfcViewModel.selectedMode?.id,
+                    selectMode: { id in
+                        guard !nfcViewModel.scanningZap,
+                              !StrictMode.sessionRunning(in: JNShared.suite, local: nfcViewModel.isAppsBlocked),
+                              AuthorizationCenter.shared.authorizationStatus.allowsBlocking,
+                              id != nfcViewModel.selectedMode?.id,
+                              let mode = nfcViewModel.modes.first(where: { $0.id == id }) else { return }
+                        nfcViewModel.selectMode(mode)
+                    },
+                    chooseMode: { if canNavigate { activeSheet = .appControl } },
+                    createMode: { if canNavigate { activeSheet = .newMode } },
+                    scan: tapZap,
+                    startWithoutScan: holdZap,
+                    selectApps: { id in
+                        guard canNavigate else { return }
+                        activeSheet = .modeTargets(id)
+                    }
                 )
-                .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 6)
-                .shadow(color: .white.opacity(0.28), radius: 1, x: 0, y: -1)
-                .overlay(
-                    Capsule()
-                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                )
+            } schedule: {
+                SchedulesView()
+            } timeline: {
+                SessionHistoryView()
             }
-            .coachMarkTarget(id: "mode")
+            .transition(sessionTransition)
         }
     }
+
+    private var canNavigate: Bool {
+        !showCoachMarks && !showFirstZapGuide && !nfcViewModel.scanningZap
+            && !StrictMode.sessionRunning(in: JNShared.suite, local: nfcViewModel.isAppsBlocked)
+    }
+
+    private var tabSelection: Binding<MainTab> {
+        Binding(get: { selectedTab }, set: { tab in
+            guard canNavigate else { return }
+            selectedTab = tab
+        })
+    }
+
+    func tapZap() {
+        if authorizationStatus.allowsBlocking {
+            nfcViewModel.startScanning(purpose: .sessionToggle)
+        } else {
+            requestAuthorization()
+        }
+    }
+
+    func holdZap() {
+        Task {
+            if !nfcViewModel.isAppsBlocked {
+                if !AuthorizationCenter.shared.authorizationStatus.allowsBlocking {
+                    do {
+                        try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
+                    } catch {
+                        await MainActor.run {
+                            nfcViewModel.setError(.unknown(description: "Authorization failed: \(error.localizedDescription)"))
+                        }
+                        return
+                    }
+                    if !AuthorizationCenter.shared.authorizationStatus.allowsBlocking {
+                        await MainActor.run {
+                            nfcViewModel.setError(.unknown(description: "Authorization denied. Enable in Settings."))
+                        }
+                        return
+                    }
+                }
+                nfcViewModel.blockApplications()
+            }
+        }
+    }
+
 }
-
-
 
 private extension ContentView {
     @ViewBuilder
@@ -664,46 +342,89 @@ private extension ContentView {
         switch sheet {
         case .appControl:
             ModesView().environmentObject(nfcViewModel)
-                .presentationDetents([.large])
-        case .sessionHistory:
-            SessionHistoryView()
+                .modeChooserSheet(count: nfcViewModel.modes.count)
+        case .modeTargets(let id):
+            ModesView(initialTargetModeID: id).environmentObject(nfcViewModel)
+                .modeChooserSheet(count: nfcViewModel.modes.count)
+        case .newMode:
+            CreateModeView(isPresented: Binding(
+                get: { activeSheet == .newMode },
+                set: { if !$0 && activeSheet == .newMode { activeSheet = nil } }
+            ))
+            .environmentObject(nfcViewModel)
+        case .settings:
+            #if JN_FIRST_SESSION_REVIEW
+            SettingsView(onTryFirstSession: {
+                activeSheet = nil
+                firstZapPhase = .ready
+            })
+            .environmentObject(nfcViewModel)
+            #else
+            SettingsView()
                 .environmentObject(nfcViewModel)
-                .presentationDetents([.large])
-        case .schedules:
-            SchedulesView().environmentObject(nfcViewModel)
-                .presentationDetents([.medium, .large])
+            #endif
         }
     }
 }
 
-// MARK: - Toolbar
-private extension ContentView {
-    @ToolbarContentBuilder
-    func toolbarContent() -> some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            JustnoiseToolbarLogo(foregroundColor: nfcViewModel.isAppsBlocked ? .black : .white)
-        }
-        ToolbarItem(placement: .navigationBarLeading) {
-            if !nfcViewModel.isAppsBlocked {
-                Button {
-                    activeSheet = .schedules
-                } label: {
-                    Image(systemName: "calendar")
-                        .imageScale(.large)
-                        .foregroundColor(.white)
-                }
-                .coachMarkToolbarTarget(id: "schedule")
-            }
-        }
+private struct ModeChooserSheet: ViewModifier {
+    let count: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-        ToolbarItem(placement: .navigationBarTrailing) {
-            if !nfcViewModel.isAppsBlocked {
-                Button {
-                    activeSheet = .sessionHistory
-                } label: {
-                    HistoryToolbarIcon()
-                }
+    func body(content: Content) -> some View {
+        // The list now has fixed 64-point rows with 4 points between them.
+        let height: CGFloat = count == 0 ? 440 : 184 + 68 * CGFloat(count)
+        content
+            .presentationDetents(count > 3 || typeSize.isAccessibilitySize ? [.large] : [.height(height), .large])
+            .presentationDragIndicator(.visible)
+    }
+}
+
+extension View {
+    func modeChooserSheet(count: Int) -> some View {
+        modifier(ModeChooserSheet(count: count))
+    }
+}
+
+/// Keep recovery available without opening account settings during a Zap.
+struct EmergencyUnzapButton: View {
+    var showTitle = false
+    @EnvironmentObject private var nfcViewModel: NFCViewModel
+    @State private var showConfirmation = false
+
+    @State private var challenge: EmergencyChallenge?
+
+    var body: some View {
+        Button {
+            if nfcViewModel.emergencyUnzapCount > 0 {
+                showConfirmation = true
+            } else {
+                challenge = nfcViewModel.beginEmergencyChallenge()
             }
+        } label: {
+            if showTitle {
+                Label("Emergency Unzap", systemImage: "lifepreserver")
+                    .padding(.vertical, 8)
+            } else {
+                Label("Emergency Unzap", systemImage: "lifepreserver")
+                    .labelStyle(.iconOnly)
+                    .imageScale(.large)
+                    .foregroundStyle(.white)
+            }
+        }
+        .sheet(item: $challenge) { attempt in
+            EmergencyMathView(challenge: attempt) { completed in
+                challenge = nil
+                nfcViewModel.useEmergencyUnzap(challenge: completed)
+            }
+        }
+        .alert("Confirm Emergency Unzap", isPresented: $showConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Yes, Unzap", role: .destructive) {
+                nfcViewModel.useEmergencyUnzap()
+            }
+        } message: {
+            Text("This will use one of your emergency tokens (\(nfcViewModel.emergencyUnzapCount) left). Do you want to continue?")
         }
     }
 }
@@ -712,22 +433,17 @@ private extension ContentView {
 private enum CoachMarksFactory {
     static func marks(for phase: ContentView.TourPhase) -> [CoachMark] {
         switch phase {
-        case .extendedPreStart:
+        case .preStart:
             return [
                 CoachMark(targetID: "mode", title: "Pick a Mode",
                           message: "Choose which apps and sites to block for this session."),
                 CoachMark(targetID: "scan", title: "Start Your Session",
                           message: "Tap the Zap button to begin.", offset: CGSize(width: 0, height: 16))
             ]
-        case .extendedRunning:
+        case .running:
             return [ CoachMark(targetID: "scan", title: "Finish When You’re Done",
                                message: "Tap the Zap button again to end the session.") ]
-        case .extendedPostStop:
-            guard AppFeatures.captureEnabled else { return [] }
-            return [ CoachMark(targetID: "scan", title: "Reflect on Your Session",
-                               message: "We’ll take you to Capture so you can record a short reflection and generate a Signal.",
-                               offset: CGSize(width: 0, height: 12)) ]
-        case .extendedFinished, .none:
+        case .none:
             return []
         }
     }
@@ -736,18 +452,24 @@ private enum CoachMarksFactory {
 // MARK: - Behavior (lifecycle & state changes)
 private extension ContentView {
     func onAppear() {
+        ReviewPromptStore().registerLaunch()
         updateAuthorizationStatus()
-        if authorizationStatus != .approved { requestAuthorization() }
-        if !hasCompletedCoachMarks && !nfcViewModel.isAppsBlocked {
+        if !authorizationStatus.allowsBlocking { requestAuthorization() }
+        if pendingSetup {
+            // Complete the handoff only after the actual authenticated Home appears.
+            pendingSetup = false
+            hasCompletedCoachMarks = true
+            if !nfcViewModel.isAppsBlocked, nfcViewModel.selectedMode?.selectedApps.hasBlockingTargets == true {
+                firstZapPhase = .ready
+            }
+        } else if !hasCompletedCoachMarks && !nfcViewModel.isAppsBlocked {
             hasCompletedCoachMarks = true
             showStartFirstSessionPrompt = true
         }
-        startAppGroupMirror() //
-        nfcViewModel.checkNoiseRewindAvailability()
+        startAppGroupMirror()
     }
     
     func startAppGroupMirror() {
-        // Poll every 3s; cheap + reliable. If you prefer, move to BGTask later.
         mirrorCancellable?.cancel()
         mirrorCancellable = Timer
             .publish(every: 3.0, on: .main, in: .common)
@@ -761,50 +483,67 @@ private extension ContentView {
     }
 
     func onDisappear() {
+        #if ECHO_ENABLED
+        echo.session?.voice.cancel()
+        echo.session?.cancelAI()
+        echo.reconcile(identity)
+        #endif
         mirrorCancellable?.cancel()
         mirrorCancellable = nil
     }
     
     func handleBlockStateChange(_ blocked: Bool) {
-        let started = (!wasBlocked && blocked)
-        let ended   = (wasBlocked && !blocked)
-        wasBlocked = blocked
-
-        if blocked { showCoachMarks = false }
-        
-        if ended {
-            completedSessionDuration = nfcViewModel.elapsedTime
-            completedSessionModeName = nfcViewModel.selectedMode?.name ?? "Focus"
-
-            if completedSessionDuration >= 20 * 60 {
-                showSessionComplete = true
-            }
+        if case .error(let pending) = nfcViewModel.activeAlert, pending.retryScan != nil {
+            nfcViewModel.activeAlert = nil
         }
-
-        switch tourPhase {
-        case .extendedPreStart where started:
-            tourPhase = .extendedRunning
-            coachStep = 0
-            showCoachMarks = true
-
-        case .extendedRunning where ended:
-            if !AppFeatures.captureEnabled {
-                tourPhase = .extendedFinished
-                showCoachMarks = false
-            } else if completedSessionDuration >= 20 * 60 {
-                tourPhase = .extendedPostStop
+        firstZapPhase = firstZapPhase.updated(blocked: blocked)
+        #if ECHO_ENABLED
+        echo.reconcile(identity)
+        #endif
+        if blocked {
+            // Scheduled starts can arrive with any idle tab or sheet visible.
+            selectedTab = .home
+            activeSheet = nil
+            showSessionComplete = false
+            showStartFirstSessionPrompt = false
+            if tourPhase == .preStart {
+                tourPhase = .running
                 coachStep = 0
                 showCoachMarks = true
             } else {
-                routeSessionReflectionToSignal()
+                showCoachMarks = false
             }
+        } else {
+            tourPhase = .none
+            showCoachMarks = false
+            completedSessionDuration = nfcViewModel.elapsedTime
+            completedSessionModeName = nfcViewModel.selectedMode?.name ?? "Focus"
+            completedSessionModeIndex = selectedModeIndex
+            let endedByEmergency = nfcViewModel.consumeLastStopWasEmergency()
+            completedByEmergency = endedByEmergency
 
-        default:
-            break
+            if completedSessionDuration >= 20 * 60 {
+                // Counts the session locally and decides whether the completion card may hand
+                // over to Apple's rating request. Emergency stops never count or ask.
+                requestsReviewOnCompletion = ReviewPromptStore().recordCompletedSession(
+                    duration: completedSessionDuration,
+                    interrupted: false,
+                    endedByEmergency: endedByEmergency,
+                    appVersion: ReviewPromptStore.currentAppVersion()
+                )
+                completionDraft = nil
+                if !nfcViewModel.scheduleStorageUnavailable,
+                   let mode = nfcViewModel.selectedMode, mode.selectedApps.hasBlockingTargets,
+                   !nfcViewModel.schedules.contains(where: { $0.modeId == mode.id && $0.isUpcoming(at: Date()) }),
+                   let date = SessionCompleteCard.tomorrow(start: Date().addingTimeInterval(-completedSessionDuration)) {
+                    completionDraft = Schedule(name: mode.name, modeId: mode.id, date: date)
+                }
+                showSessionComplete = true
+            }
         }
     }
 
-    // 🔹 Read App Group → apply to UI/ViewModel
+    // Reconcile changes made by the schedule extension.
     func mirrorOnceFromAppGroup() {
         let ud = JNShared.suite
         let blocked = ud.bool(forKey: SharedKeys.isAppsBlockedKey)
@@ -840,31 +579,11 @@ private extension ContentView {
             nfcViewModel.selectedMode = m
             changed = true
         }
+        #if ECHO_ENABLED
+        if blocked && nfcViewModel.hasReplacementStart { changed = true }
+        echo.reconcile(identity)
+        #endif
         if changed { Task { await nfcViewModel.foregroundResync() } }
-    }
-
-    func routeSessionReflectionToSignal() {
-        let shouldDismissSummary = showSessionComplete
-        showSessionComplete = false
-        showCoachMarks = false
-        activeSheet = nil
-
-        if tourPhase == .extendedPostStop || tourPhase == .extendedRunning {
-            tourPhase = .extendedFinished
-        }
-
-        guard AppFeatures.captureEnabled else {
-            selectedTab = .zap
-            return
-        }
-
-        if shouldDismissSummary {
-            DispatchQueue.main.async {
-                selectedTab = .capture
-            }
-        } else {
-            selectedTab = .capture
-        }
     }
 }
 
@@ -872,6 +591,13 @@ private extension ContentView {
     func alertForUnified(_ unifiedAlert: UnifiedAlert) -> Alert {
         switch unifiedAlert {
         case .error(let alertItem):
+            if let retry = alertItem.retryScan {
+                return Alert(
+                    title: alertItem.title, message: alertItem.message,
+                    primaryButton: .default(Text("Try again"), action: retry),
+                    secondaryButton: .cancel()
+                )
+            }
             return Alert(
                 title: alertItem.title,
                 message: alertItem.message,
@@ -881,41 +607,15 @@ private extension ContentView {
     }
 }
 
-// MARK: - Colors & auth
+// MARK: - Authorization
 private extension ContentView {
-    var zapHeroTitle: String {
-        nfcViewModel.isAppsBlocked ? "Phone Zapped" : "Zap to Block"
-    }
-
-    var zapHeroSubtitle: String {
-        nfcViewModel.isAppsBlocked ? paddedElapsedTime : "Distractions"
-    }
-
-    var paddedElapsedTime: String {
-        let totalSeconds = Int(nfcViewModel.elapsedTime)
-        let hours = totalSeconds / 3600
-        let minutes = (totalSeconds % 3600) / 60
-        let seconds = totalSeconds % 60
-        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
-    }
-
-    var backgroundColor: Color {
-        nfcViewModel.isAppsBlocked ? .white : Color(#colorLiteral(red: 0.082, green: 0.082, blue: 0.082, alpha: 1.0))
-    }
-    var foregroundColor: Color {
-        nfcViewModel.isAppsBlocked ? .black : .white
-    }
-    var heroSubtitleColor: Color {
-        nfcViewModel.isAppsBlocked ? Color.black.opacity(0.16) : Color.white.opacity(0.12)
-    }
-    
     func requestAuthorization() {
         Task {
             do {
                 try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
                 await MainActor.run {
                     updateAuthorizationStatus()
-                    if authorizationStatus != .approved {
+                    if !authorizationStatus.allowsBlocking {
                         nfcViewModel.setError(.unknown(description: "Authorization denied. Enable in settings or tap Scan again."))
                     }
                 }
@@ -936,96 +636,137 @@ private extension ContentView {
 struct SessionCompleteCard: View {
     let modeName: String
     let duration: TimeInterval
-    let signalBoost: Int
-    let showsReflectionAction: Bool
-    let onReflect: () -> Void
+    let draft: Schedule?
+    var modeIndex: Int = 0
+    @EnvironmentObject private var model: NFCViewModel
+    @State private var editing = false
+    @State private var recordedScheduleOffer = false
     let onDone: () -> Void
+    var wasEmergency: Bool = false
+    /// Decided by `ReviewPromptPolicy`; the card never asks on its own.
+    var requestsReview: Bool = false
+    var onReviewRequested: () -> Void = {}
 
-    var formattedDuration: String {
-        let totalMinutes = Int(duration / 60)
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var durationSize: CGFloat = 72
 
-        if hours > 0 {
-            return "\(hours)h \(minutes)m protected"
-        } else {
-            return "\(minutes)m protected"
+    // Match the schedule editor’s five-minute grid, in local wall time.
+    static func tomorrow(start: Date, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        guard let day = calendar.date(byAdding: .day, value: 1, to: now) else { return nil }
+        let minutes = calendar.component(.minute, from: start)
+        return calendar.date(bySettingHour: calendar.component(.hour, from: start),
+                             minute: minutes - minutes % 5, second: 0, of: day)
+    }
+
+    private var light: Color { HomeLight.color(modeIndex) }
+    private var style: SessionCompletionStyle {
+        SessionCompletionStyle(modeName: modeName, wasEmergency: wasEmergency)
+    }
+
+    private var artworkHeight: CGFloat { typeSize.isAccessibilitySize ? 60 : 96 }
+    private var estimatedHeight: CGFloat {
+        let content: CGFloat = draft == nil ? 280 : 390
+        return wasEmergency ? content : content + artworkHeight + 12
+    }
+
+    @State private var measuredHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            summary
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    ceil(proxy.size.height)
+                } action: { height in
+                    if height > 0 { measuredHeight = height }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background {
+            RoundedRectangle(cornerRadius: 44, style: .continuous)
+                .fill(Color(white: 0.065)
+                    .shadow(.inner(color: light.opacity(0.17), radius: 32))
+                    .shadow(.inner(color: light.opacity(0.23), radius: 6, y: -2)))
+                .overlay {
+                    RadialGradient(colors: [light.opacity(0.36), light.opacity(0.12), .clear],
+                                   center: UnitPoint(x: 0.5, y: 1.1), startRadius: 0, endRadius: 310)
+                }
+                .ignoresSafeArea()
+        }
+        .presentationCornerRadius(44)
+        .presentationDetents([.height(measuredHeight ?? estimatedHeight)])
+        .sheet(isPresented: $editing) {
+            NewScheduleView(initialDraft: draft).environmentObject(model)
+        }
+        .task {
+            // Let the card settle first; cancelled automatically if it is dismissed sooner.
+            guard requestsReview else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, !editing else { return }
+            requestReview()
+            onReviewRequested()
         }
     }
 
-    var body: some View {
-        VStack(spacing: 24) {
-
-            Capsule()
-                .fill(Color.secondary.opacity(0.25))
-                .frame(width: 42, height: 5)
-                .padding(.top, 8)
-
-            VStack(spacing: 8) {
-                Text("Session Complete")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(1.2)
-
-                Text(modeName)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundColor(.primary)
+    private var summary: some View {
+        VStack(spacing: 0) {
+            if !wasEmergency {
+                SessionCompleteArtwork(style: style, light: light, reduceMotion: reduceMotion)
+                    .scaleEffect(artworkHeight / 108)
+                    .frame(height: artworkHeight)
+                    .padding(.bottom, 12)
             }
+            Text(style.title)
+                .font(.title.bold())
+                .tracking(-0.4)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: PortableHistoryRules.formatDuration(totalSeconds: duration, style: .summary))
+                .font(ZapTimerFont.font(size: durationSize))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .accessibilityLabel("\(Int(duration / 60)) minutes protected")
+            Text(modeName)
+                .font(.headline)
+                .foregroundStyle(Color(white: 0.8))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 24)
 
-            VStack(spacing: 6) {
-                Text(formattedDuration)
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundColor(.primary)
-
-                Text("Your focus was protected.")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(.secondary)
-            }
-
-            VStack(spacing: 6) {
-                Text("Signal Strengthened")
-                    .font(.system(size: 18, weight: .semibold))
-
-                Text("+\(signalBoost)% stronger signal")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.secondary)
-            }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 22)
-            .background(
-                RoundedRectangle(cornerRadius: 22)
-                    .fill(Color.primary.opacity(0.06))
-            )
-
-            HStack(spacing: 12) {
-                if showsReflectionAction {
-                    Button("Reflect") {
-                        onReflect()
+            if let draft, !model.scheduleStorageUnavailable,
+               !model.schedules.contains(where: { $0.modeId == draft.modeId && $0.isUpcoming(at: Date()) }) {
+                Text("Same time tomorrow?")
+                    .font(.title2.weight(.semibold))
+                    .onAppear {
+                        guard !recordedScheduleOffer else { return }
+                        recordedScheduleOffer = true
+                        Analytics.capture("schedule_prompt_shown")
                     }
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18)
-                            .stroke(Color.primary.opacity(0.15), lineWidth: 1)
-                    )
+                Text(draft.date, style: .time)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(white: 0.8))
+                    .padding(.top, 4)
+                Button("Create schedule") { editing = true }
+                    .buttonStyle(JNPrimaryButton())
+                    .padding(.top, 20)
+                Button(action: onDone) {
+                    Text("Done")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
                 }
-
-                Button("Done") {
-                    onDone()
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(Color.primary)
-                )
-                .foregroundColor(Color(UIColor.systemBackground))
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+            } else {
+                Button("Done", action: onDone)
+                    .buttonStyle(JNPrimaryButton())
+                    .padding(.bottom, 24)
             }
-            .padding(.top, 4)
         }
-        .padding(28)
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        .padding(.top, 32)
     }
 }

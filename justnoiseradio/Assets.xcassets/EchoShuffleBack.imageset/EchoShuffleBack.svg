@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="194" viewBox="0 0 140 194">
+  <rect x="1" y="1" width="138" height="192" rx="15" fill="#A91824" stroke="#010101" stroke-width=".8"/>
+  <g fill="none" stroke="#f7eacb">
+    <rect x="7" y="7" width="126" height="180" rx="10" stroke-width="1.25"/>
+    <rect x="11" y="11" width="118" height="172" rx="7" stroke-width=".75" opacity=".8"/>
+    <path d="M70 18C87 51 115 56 119 97c-4 41-32 46-49 79-17-33-45-38-49-79 4-41 32-46 49-79Z" stroke-width="1.25"/>
+    <ellipse cx="70" cy="97" rx="42" ry="51" stroke-dasharray=".65 3.65" stroke-width="1.15" stroke-linecap="round"/>
+    <path d="M70 32V47M70 147V162" stroke-width="1.15"/>
+  </g>
+  <g fill="#f7eacb">
+    <path transform="translate(15 15) scale(.70833)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+    <path transform="translate(108 15) scale(.70833)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+    <path transform="translate(15 162) scale(.70833)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+    <path transform="translate(108 162) scale(.70833)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+    <circle cx="21" cy="97" r="2.2"/><circle cx="119" cy="97" r="2.2"/>
+  </g>
+  <g fill="#ff8453">
+    <path transform="translate(63.5 48.5) scale(.54167)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+    <path transform="translate(63.5 132.5) scale(.54167)" d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/>
+  </g>
+</svg>

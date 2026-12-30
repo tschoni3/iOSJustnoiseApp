@@ -1,232 +1,197 @@
-// SessionHistoryView.swift
-
 import SwiftUI
-import UIKit
 
-// MARK: - View Mode
-
-enum HistoryViewMode: String, CaseIterable, Identifiable {
-    case ninetyDays = "90 Days"
-    case year = "Year"
-
-    var id: String { rawValue }
+enum HistoryViewMode {
+    case month, year
 }
-
-// MARK: - Main View
 
 struct SessionHistoryView: View {
-    @EnvironmentObject var nfcViewModel: NFCViewModel
-    @EnvironmentObject var subscriptionManager: SubscriptionManager
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var viewMode: HistoryViewMode = .ninetyDays
-    @State private var showSettings = false
-
-    private let customDarkColor = Color(red: 14/255, green: 14/255, blue: 13/255)
-    private let summaryLabelAccent = Color.orange.opacity(0.92)
+    @EnvironmentObject private var model: NFCViewModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var month = Date()
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-
-                // Top summary
-                let headerHeight: CGFloat = 162
-                let cardsGap: CGFloat = 12
-                let headerPaddingH: CGFloat = 16
-                let headerPaddingTop: CGFloat = 0
-                let headerPaddingBottom: CGFloat = 14
-
-                ZStack(alignment: .bottom) {
-                    customDarkColor
-                        .clipShape(RoundedCorners(radius: 30, corners: [.bottomLeft, .bottomRight]))
-                        .frame(height: headerHeight)
-
-                    HStack(spacing: cardsGap) {
-                        SummaryCard(
-                            title: "Zaps",
-                            value: "\(nfcViewModel.sessionHistory.count)",
-                            labelColor: summaryLabelAccent
-                        )
-
-                        SummaryCard(
-                            title: "Protected Attention",
-                            value: formattedTotalTime,
-                            labelColor: summaryLabelAccent
-                        )
-                    }
-                    .padding(.horizontal, headerPaddingH)
-                    .padding(.top, headerPaddingTop)
-                    .padding(.bottom, headerPaddingBottom)
-                }
-
-                // Dot grid overview
-                DayDotGridView(viewMode: viewMode)
-                    .environmentObject(nfcViewModel)
+        let days = model.generateMonthSummaries(for: month)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                monthHeader(days)
+                DayDotGridView(viewMode: .month, days: days, modeNames: model.modes.map(\.name))
+                    .id(days.first?.date)
             }
-            .background(Color.white)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(customDarkColor, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environmentObject(nfcViewModel)
-                    .environmentObject(subscriptionManager)
+            .padding(.horizontal, 14)
+            .padding(.top, 18)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity)
+        }
+        .mainTabPanel()
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .background(Color(white: 0.043).ignoresSafeArea())
+        .tint(.white)
+        .preferredColorScheme(.dark)
+    }
+
+    private func monthHeader(_ days: [DaySummary]) -> some View {
+        let calendar = Calendar.current
+        let now = Date()
+        let current = calendar.isDate(month, equalTo: now, toGranularity: .month)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 5) {
+            layout {
+                NavigationLink {
+                    TimelineYearView(month: month)
+                } label: {
+                    HStack(spacing: 7) {
+                        if calendar.isDate(month, equalTo: now, toGranularity: .year) {
+                            Text(month, format: .dateTime.month(.wide))
+                        } else {
+                            Text(month, format: .dateTime.month(.wide).year())
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.title.bold())
+                    .multilineTextAlignment(.leading)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityHint("Show the year containing this month")
+                .accessibilityIdentifier("timeline.showYear")
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if let first = days.first?.date {
+                    HStack(spacing: 8) {
+                        monthButton(-1, relativeTo: first, enabled: model.sessionHistory.contains { $0.startDate < first })
+                        monthButton(1, relativeTo: first, enabled: !current && first < now)
+                    }
+                }
             }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Menu {
-                        ForEach(HistoryViewMode.allCases) { mode in
-                            Button(mode.rawValue) {
-                                viewMode = mode
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("Timeline")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundColor(.white)
-
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.8))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 24) {
-                        Button { dismiss() } label: {
-                            Image("Justnoise_logo")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 26, height: 26)
-                        }
-
-                        Button { showSettings = true } label: {
-                            Image(systemName: "gearshape")
-                                .imageScale(.large)
-                                .foregroundColor(.white)
-                        }
-                    }
-                    .padding(.leading, 8)
-                    .padding(.trailing, 10)
-                }
+            if model.sessionHistory.isEmpty {
+                Text("Your first session shows up here. The longer you protect a day, the brighter it gets.")
+                    .foregroundStyle(Color(white: 0.73))
+            } else {
+                ProtectedDuration(days: days)
+                let streak = model.timelineStreak(for: month, now: now)
+                let count = streak == 1 ? "1 day" : "\(streak) days"
+                Text(streak == 0 ? "No streak yet" : current ? "\(count) in a row" : "Longest streak · \(count)")
+                    .foregroundStyle(Color(white: 0.73))
+                    .accessibilityHint("Ten minutes of protected time counts as a day.")
             }
         }
+        .padding(.horizontal, 6)
     }
 
-    private var formattedTotalTime: String {
-        PortableHistoryRules.summarize(
-            durationsSeconds: nfcViewModel.sessionHistory.lazy.map(\.duration)
-        ).protectedAttentionLabel
-    }
-}
-
-// MARK: - Supporting Views
-
-struct RoundedCorners: Shape {
-    var radius: CGFloat
-    var corners: UIRectCorner
-
-    func path(in rect: CGRect) -> Path {
-        let path = UIBezierPath(
-            roundedRect: rect,
-            byRoundingCorners: corners,
-            cornerRadii: CGSize(width: radius, height: radius)
-        )
-        return Path(path.cgPath)
+    private func monthButton(_ step: Int, relativeTo first: Date, enabled: Bool) -> some View {
+        Button {
+            if let date = Calendar.current.date(byAdding: .month, value: step, to: first) {
+                month = date
+            }
+        } label: {
+            Image(systemName: step < 0 ? "chevron.backward" : "chevron.forward")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(Color(white: 0.16), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.38)
+        .accessibilityLabel(step < 0 ? "Previous month" : "Next month")
     }
 }
 
-struct SummaryCard: View {
-    let title: String
-    let value: String
-    var labelColor: Color = .gray
+struct TimelineYearView: View {
+    @EnvironmentObject private var model: NFCViewModel
+    let month: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(labelColor)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .topLeading)
-
-            Spacer(minLength: 0)
-
-            Text(value)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundColor(.white)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .minimumScaleFactor(0.82)
-                .frame(maxWidth: .infinity, maxHeight: 64, alignment: .bottomLeading)
+        let days = model.generateYearSummaries(now: month)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(month, format: .dateTime.year())
+                        .font(.title.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    ProtectedDuration(days: days)
+                    if let today = days.firstIndex(where: { Calendar.current.isDateInToday($0.date) }) {
+                        let remaining = days.count - today - 1
+                        let percent = (today + 1) * 100 / days.count
+                        Text("\(remaining)d left · \(percent)%")
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline)
+                    }
+                }
+                .padding(.horizontal, 6)
+                DayDotGridView(viewMode: .year, days: days, modeNames: model.modes.map(\.name))
+                TimelineTotals(sessions: model.sessionHistory)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
         }
-        .padding()
-        .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128, alignment: .topLeading)
-        .background(Color(red: 19/255, green: 19/255, blue: 18/255))
-        .cornerRadius(10)
-        .shadow(color: .black.opacity(0.5), radius: 5, x: 0, y: 4)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.gray.opacity(0.1), lineWidth: 1)
-        )
+        .background(Color(white: 0.085).ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("timeline.year")
     }
 }
 
-#Preview("History Scroll Test — 40% Year with Mixed Density") {
-    let vm = NFCViewModel()
-    let calendar = Calendar.current
+private struct ProtectedDuration: View {
+    let days: [DaySummary]
 
-    let year = calendar.component(.year, from: Date())
-    let startOfYear = calendar.date(from: DateComponents(year: year, month: 1, day: 1))!
-
-    // 40% of the year ≈ 146 days
-    let dayCount = Int(Double(365) * 0.60)
-
-    // Generate Jan 1 → Day 146 sequence
-    var days: [Date] = []
-    for offset in 0..<dayCount {
-        if let d = calendar.date(byAdding: .day, value: offset, to: startOfYear) {
-            days.append(d)
+    var body: some View {
+        let total = days.reduce(0) { $0 + $1.totalFocus }
+        let duration = PortableHistoryRules.formatDuration(totalSeconds: total, style: .summary)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(duration).font(.title2.weight(.semibold))
+            Text("protected").foregroundStyle(Color(white: 0.73))
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct TimelineTotals: View {
+    let sessions: [Session]
+
+    var body: some View {
+        // All-time includes subminute sessions. Merging their time must not reduce the Zap count.
+        let totals = PortableHistoryRules.summarize(durationsSeconds: ProtectedTime.durations(sessions))
+        VStack(alignment: .leading, spacing: 10) {
+            Text("All time").font(.headline)
+            HStack(alignment: .top, spacing: 16) {
+                statistic("Zaps", value: String(sessions.count))
+                statistic("Protected attention", value: totals.protectedAttentionLabel)
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
-    for date in days {
-        let roll = Int.random(in: 1...100)
-
-        let sessionsPerDay: Int
-        switch roll {
-        case 1...40:
-            // 50% empty days
-            continue
-
-        case 51...70:
-            // 20% light days (1 short session)
-            sessionsPerDay = 1
-
-        case 71...90:
-            // 20% medium days (1–2 sessions)
-            sessionsPerDay = Int.random(in: 1...2)
-
-        default:
-            // 10% dense days (2–4 sessions)
-            sessionsPerDay = Int.random(in: 2...4)
+    private func statistic(_ label: LocalizedStringKey, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value).font(ZapTimerFont.font(size: 32)).lineLimit(1).minimumScaleFactor(0.55)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
         }
-
-        for _ in 0..<sessionsPerDay {
-            vm.sessionHistory.append(
-                Session(
-                    startDate: date,
-                    duration: TimeInterval(Int.random(in: 10...90) * 60),
-                    modeName: ["Focus", "Deep Work", "Light Focus"].randomElement()!,
-                    transcription: nil
-                )
-            )
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
+}
 
-    return SessionHistoryView()
-        .environmentObject(vm)
+#Preview("Timeline") {
+    let model = NFCViewModel()
+    let today = Calendar.current.startOfDay(for: Date())
+    let preview = (0..<45).compactMap { offset -> Session? in
+        guard offset % 5 != 2, let date = Calendar.current.date(byAdding: .day, value: -offset, to: today) else { return nil }
+        return Session(startDate: date, duration: [2700, 8700, 0, 23400, 5400][offset % 5], modeName: "Work")
+    }
+    return MainTabs(selection: .constant(.timeline), settings: {}) {
+        Color.clear
+    } schedule: { Color.clear } timeline: {
+        SessionHistoryView().environmentObject(model).onAppear { model.sessionHistory = preview }
+    }
 }

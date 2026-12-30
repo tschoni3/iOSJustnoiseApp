@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <circle cx="120" cy="80" r="71" fill="none" stroke="#213b33" stroke-dasharray="1 5"/>
+  <circle cx="120" cy="80" r="60" fill="#314660" stroke="#213b33" stroke-width="2.5"/>
+  <path d="M75 64h1m8 39h1m72-24h1m-47-46h1m23 88h1m-46-76h1m15 74h1m57-63h1" fill="none" stroke="#fff1c8" stroke-width="3" stroke-linecap="round"/>
+  <g fill="#fbe8a6"><g transform="translate(143 35) scale(0.625)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g><g transform="translate(78 71) scale(0.5416667)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g><g transform="translate(149 94) scale(0.7083333)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g></g>
+  <g fill="#213b33"><g transform="translate(46 25) scale(0.875)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g><g transform="translate(168 122) scale(0.625)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g></g>
+  <g stroke="#203c34" stroke-width="2.4">
+    <path d="M120 4v44" fill="none"/><rect x="112" y="33" width="16" height="12" rx="3" fill="#ffd378"/>
+    <circle cx="120" cy="82" r="42" fill="#c0b4eb"/>
+    <path d="M120 40v84M120 40C77 42 79 123 120 124M120 40C163 42 161 123 120 124M78 82h84M83 62q36-9 74 0M83 102q36 9 74 0" fill="none" stroke-width="1.8"/>
+    <path d="m120 82 30 0-5 24-25 1ZM94 60 120 58V82H90Z" fill="#ffe2a0" stroke-width="1.7"/>
+    <path d="M120 40Q92 42 90 82h-12Q78 48 120 40M149 82H162Q162 101 145 116Z" fill="#fb886f" stroke-width="1.7"/>
+  </g>
+  <g fill="#fff8d8"><g transform="translate(129 48) scale(1.3333333)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g><g transform="translate(87 91) scale(0.75)"><path d="M12 0C13.7 8.9 15.1 10.3 24 12C15.1 13.7 13.7 15.1 12 24C10.3 15.1 8.9 13.7 0 12C8.9 10.3 10.3 8.9 12 0Z"/></g></g>
+</svg>

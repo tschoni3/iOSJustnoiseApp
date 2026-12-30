@@ -1,0 +1,21 @@
+{
+  "contractVersion": 1,
+  "task": "card",
+  "lang": "en",
+  "turns": [
+    {
+      "role": "user",
+      "text": "I am torn between keeping my job and starting a studio."
+    },
+    {
+      "role": "assistant",
+      "text": "What would “starting a studio” give you that “keeping my job” doesn’t?"
+    },
+    {
+      "role": "user",
+      "text": "I want to protect my income."
+    }
+  ],
+  "used": [],
+  "allowOffer": false
+}
