@@ -9,6 +9,8 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         defer { fixture.tearDown() }
         fixture.populateDefaults()
         try fixture.populateFiles()
+        let gems = fixture.gemStore(for: fixture.accountID)
+        try gems.save([fixture.sampleGem])
 
         let remote = RemoteDeletionSpy(error: TestFailure.remoteDeletion)
         let effects = SystemEffectsSpy()
@@ -24,7 +26,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         )
 
         do {
-            try await coordinator.deleteAccount(accessToken: "token")
+            try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
             XCTFail("Expected remote deletion to fail")
         } catch TestFailure.remoteDeletion {
             // Expected.
@@ -37,6 +39,9 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
             XCTAssertEqual(fixture.sharedDefaults.string(forKey: key), "value")
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.legacyAudio.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.captureClipsDirectory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.captureDraftsDirectory.path))
+        XCTAssertEqual(try gems.load(), [fixture.sampleGem])
         XCTAssertFalse(fixture.cleaner.hasPendingCleanup)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.cleaner.cleanupMarkerURL.path))
         XCTAssertEqual(effects.totalCallCount, 0)
@@ -50,6 +55,14 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         defer { fixture.tearDown() }
         fixture.populateDefaults()
         try fixture.populateFiles()
+        let gems = fixture.gemStore(for: fixture.accountID)
+        let retained = fixture.gemStore(for: UUID())
+        try gems.save([fixture.sampleGem])
+        try retained.save([fixture.sampleGem])
+        let preference = EchoReplyStore(accountID: fixture.accountID, applicationSupportDirectory: fixture.applicationSupportDirectory)
+        let otherPreference = EchoReplyStore(accountID: UUID(), applicationSupportDirectory: fixture.applicationSupportDirectory)
+        try preference.save(.externalAI)
+        try otherPreference.save(.onDevice)
 
         let remote = RemoteDeletionSpy()
         let effects = SystemEffectsSpy()
@@ -74,7 +87,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
             setSignedOut: { signedOut = true }
         )
 
-        try await coordinator.deleteAccount(accessToken: "token")
+        try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
 
         for key in LocalAccountDataCleaner.accountOwnedStandardDefaultsKeys {
             XCTAssertNil(fixture.standardDefaults.object(forKey: key), "Expected \(key) to be removed")
@@ -97,6 +110,10 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.legacyAudio.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.unrelatedDocument.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.nestedUnrelatedAudio.path))
+        XCTAssertFalse(try gems.hasSavedGems())
+        XCTAssertEqual(try retained.load(), [fixture.sampleGem])
+        XCTAssertNil(try preference.load())
+        XCTAssertEqual(try otherPreference.load(), .onDevice)
 
         XCTAssertFalse(fixture.cleaner.hasPendingCleanup)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.cleaner.cleanupMarkerURL.path))
@@ -124,6 +141,114 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         try fixture.cleaner.clearCleanupMarker()
 
         XCTAssertFalse(fixture.cleaner.hasPendingCleanup)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.captureClipsDirectory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.captureDraftsDirectory.path))
+    }
+
+    func testGemDeletionRetryAfterSignOutTargetsOnlyOriginalOwnerWithEitherMarker() async throws {
+        for useFallback in [false, true] {
+            let fixture = try CleanerFixture()
+            defer { fixture.tearDown() }
+            let target = fixture.gemStore(for: fixture.accountID)
+            let retained = fixture.gemStore(for: UUID())
+            try target.save([fixture.sampleGem])
+            try retained.save([fixture.sampleGem])
+
+            let files = AccountDeletionFileSystem.live
+            let markers = AccountDeletionMarkerFileSystem.live
+            let cleaner = fixture.makeCleaner(
+                fileSystem: AccountDeletionFileSystem(
+                    fileExists: files.fileExists,
+                    contentsOfDirectory: files.contentsOfDirectory,
+                    isRegularFile: files.isRegularFile,
+                    removeItem: { url in
+                        if url.standardizedFileURL == target.fileURL.standardizedFileURL {
+                            throw TestFailure.fileRemoval
+                        }
+                        try files.removeItem(url)
+                    }
+                ),
+                markerFileSystem: AccountDeletionMarkerFileSystem(
+                    fileExists: markers.fileExists,
+                    createDirectory: markers.createDirectory,
+                    writeAtomically: { data, url in
+                        if useFallback { throw TestFailure.markerWrite }
+                        try markers.writeAtomically(data, url)
+                    },
+                    removeItem: markers.removeItem
+                )
+            )
+            let coordinator = AccountDeletionCoordinator(
+                remoteDeleter: RemoteDeletionSpy(),
+                cleaner: cleaner,
+                systemEffects: SystemEffectsSpy(),
+                identityResetter: IdentityResetSpy(),
+                authSignOut: AuthSignOutSpy(),
+                setSignedOut: {}
+            )
+            do {
+                try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
+                XCTFail("Expected Gem deletion to be retried")
+            } catch is AccountDeletionCoordinationError {}
+            XCTAssertTrue(cleaner.hasPendingCleanup)
+            XCTAssertEqual(cleaner.hasDurableCleanupMarker, !useFallback)
+            XCTAssertTrue(try target.hasSavedGems())
+
+            let remote = RemoteDeletionSpy(error: TestFailure.remoteDeletion)
+            let retry = fixture.makeCoordinator(
+                remote: remote,
+                effects: SystemEffectsSpy(),
+                identity: IdentityResetSpy(),
+                auth: AuthSignOutSpy(),
+                setSignedOut: {}
+            )
+            let didRetry = try await retry.retryPendingLocalCleanupIfNeeded()
+            XCTAssertTrue(didRetry)
+            XCTAssertEqual(remote.callCount, 0)
+            XCTAssertFalse(fixture.cleaner.hasPendingCleanup)
+            XCTAssertFalse(try target.hasSavedGems())
+            XCTAssertEqual(try retained.load(), [fixture.sampleGem])
+        }
+    }
+
+    func testUpgradedInstallKeepsLegacyDataUntilConfirmedAccountDeletion() async throws {
+        let fixture = try CleanerFixture()
+        defer { fixture.tearDown() }
+        try fixture.populateFiles()
+        // Use the actual keys from older builds, independent of the current allowlist.
+        let legacyKeys = [
+            "userLanguage", "showPostSessionJournalPrompt", "transcriptionHistory",
+            "jn_journal_history_v1", "jn_last_noise_rewind_seen_week_start",
+            "jn_capture_clips_v1", "jn_signal_extractions_v1", "jn_signal_insights_v1",
+            "jn_signal_memory_state_v1", "jn_signal_analysis_failures_v1",
+            "jn_signal_analysis_paused_until_v1", "jn_seen_signal_comment_ids_v1",
+            "preferredSessionTime", "preSessionLeadMinutes", "lastNotificationSentYYYYMMDD",
+        ]
+        for key in legacyKeys {
+            fixture.standardDefaults.set("legacy", forKey: key)
+        }
+        let remote = RemoteDeletionSpy()
+        let coordinator = fixture.makeCoordinator(
+            remote: remote,
+            effects: SystemEffectsSpy(),
+            identity: IdentityResetSpy(),
+            auth: AuthSignOutSpy(),
+            setSignedOut: {}
+        )
+
+        let didRetry = try await coordinator.retryPendingLocalCleanupIfNeeded()
+        XCTAssertFalse(didRetry)
+        XCTAssertEqual(remote.callCount, 0)
+        for key in legacyKeys {
+            XCTAssertEqual(fixture.standardDefaults.string(forKey: key), "legacy", key)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.captureClipsDirectory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.captureDraftsDirectory.path))
+
+        try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
+        for key in legacyKeys {
+            XCTAssertNil(fixture.standardDefaults.object(forKey: key), key)
+        }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.captureClipsDirectory.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.captureDraftsDirectory.path))
     }
@@ -163,7 +288,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         )
 
         do {
-            try await firstCoordinator.deleteAccount(accessToken: "token")
+            try await firstCoordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
             XCTFail("Expected local cleanup to remain pending")
         } catch is AccountDeletionCoordinationError {
             // Expected: the remote account is gone, but retry remains pending.
@@ -217,7 +342,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
             setSignedOut: { signedOut = true }
         )
 
-        try await coordinator.deleteAccount(accessToken: "token")
+        try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
 
         XCTAssertFalse(cleaner.hasPendingCleanup)
         XCTAssertFalse(cleaner.hasDurableCleanupMarker)
@@ -271,7 +396,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         )
 
         do {
-            try await coordinator.deleteAccount(accessToken: "token")
+            try await coordinator.deleteAccount(accountID: fixture.accountID, accessToken: "token")
             XCTFail("Expected cleanup to remain blocked")
         } catch is AccountDeletionCoordinationError {
             // The remote identity is gone, and the fallback keeps launch fail-closed.
@@ -312,7 +437,7 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
 
         let outsideDirectory = fixture.rootDirectory
             .appendingPathComponent("outside", isDirectory: true)
-            .appendingPathComponent(CaptureAudioFileStore.clipsDirectoryName, isDirectory: true)
+            .appendingPathComponent("CaptureClips", isDirectory: true)
         try FileManager.default.createDirectory(at: outsideDirectory, withIntermediateDirectories: true)
         let outsideFile = outsideDirectory.appendingPathComponent("must-survive.m4a")
         try Data("outside".utf8).write(to: outsideFile)
@@ -353,6 +478,8 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         defer { fixture.tearDown() }
         fixture.populateDefaults()
         try fixture.populateFiles()
+        let unassociated = fixture.gemStore(for: UUID())
+        try unassociated.save([fixture.sampleGem])
         try fixture.cleaner.markCleanupPending()
 
         let installationState = NFCInstallationStateProvider(
@@ -394,136 +521,17 @@ final class AccountDeletionCoordinatorTests: XCTestCase {
         XCTAssertTrue(freshNFCViewModel.isHydrated)
         XCTAssertTrue(freshNFCViewModel.isActivated)
         XCTAssertEqual(freshNFCViewModel.emergencyUnzapCount, 3)
-        XCTAssertEqual(freshNFCViewModel.modes.map(\.name), ["Noise", "Focus", "Sleep"])
-        XCTAssertEqual(freshNFCViewModel.selectedMode?.id, freshNFCViewModel.modes.first?.id)
+        XCTAssertTrue(freshNFCViewModel.modes.isEmpty)
+        XCTAssertNil(freshNFCViewModel.selectedMode)
         XCTAssertTrue(freshNFCViewModel.schedules.isEmpty)
         XCTAssertTrue(freshNFCViewModel.sessionHistory.isEmpty)
-        XCTAssertTrue(freshNFCViewModel.journalHistory.isEmpty)
+        XCTAssertEqual(try unassociated.load(), [fixture.sampleGem], "A legacy marker cannot imply an owner")
+        XCTAssertNil(fixture.standardDefaults.object(forKey: "jn_journal_history_v1"))
+        XCTAssertNil(fixture.standardDefaults.object(forKey: "jn_signal_memory_state_v1"))
+        XCTAssertNil(fixture.standardDefaults.object(forKey: "jn_capture_clips_v1"))
         XCTAssertNil(fixture.standardDefaults.object(forKey: "modes"))
         XCTAssertTrue(fixture.standardDefaults.bool(forKey: SharedKeys.activationKey))
         XCTAssertTrue(fixture.sharedDefaults.bool(forKey: SharedKeys.activationKey))
-    }
-}
-
-@MainActor
-final class SignalAccountBoundaryTests: XCTestCase {
-    func testLateSignalResultIsRejectedByCancellationAndGenerationBoundaries() async throws {
-        try await assertLateSignalResultIsRejected(cancelTask: true)
-        try await assertLateSignalResultIsRejected(cancelTask: false)
-    }
-
-    private func assertLateSignalResultIsRejected(cancelTask: Bool) async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SignalAccountBoundary-\(UUID().uuidString)", isDirectory: true)
-        let documents = root.appendingPathComponent("Documents", isDirectory: true)
-        let temporary = root.appendingPathComponent("tmp", isDirectory: true)
-        let applicationSupport = root.appendingPathComponent(
-            "Application Support",
-            isDirectory: true
-        )
-        let clips = documents.appendingPathComponent(
-            CaptureAudioFileStore.clipsDirectoryName,
-            isDirectory: true
-        )
-        let drafts = temporary.appendingPathComponent(
-            CaptureAudioFileStore.draftDirectoryName,
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: drafts, withIntermediateDirectories: true)
-
-        let standardDefaults = try XCTUnwrap(
-            UserDefaults(suiteName: "SignalBoundaryStandard-\(UUID().uuidString)")
-        )
-        let sharedDefaults = try XCTUnwrap(
-            UserDefaults(suiteName: "SignalBoundaryShared-\(UUID().uuidString)")
-        )
-        defer {
-            try? FileManager.default.removeItem(at: root)
-            for key in standardDefaults.dictionaryRepresentation().keys {
-                standardDefaults.removeObject(forKey: key)
-            }
-            for key in sharedDefaults.dictionaryRepresentation().keys {
-                sharedDefaults.removeObject(forKey: key)
-            }
-        }
-
-        let analysisStarted = expectation(description: "analysis started")
-        let analysisTaskFinished = expectation(description: "analysis task finished")
-        let analyzer = DeferredSignalAnalyzer(onStart: { analysisStarted.fulfill() })
-        let clipID = UUID()
-        let audioStore = CaptureAudioFileStore(
-            draftDirectory: drafts,
-            clipsDirectory: clips
-        )
-        let signalStore = SignalStore(
-            analysisClient: analyzer,
-            captureAudioFileStore: audioStore,
-            captureIDProvider: { clipID },
-            userDefaults: standardDefaults,
-            analysisTaskCanceller: { task in
-                if cancelTask {
-                    task.cancel()
-                }
-            },
-            analysisTaskDidFinish: { analysisTaskFinished.fulfill() }
-        )
-
-        let draftURL = drafts.appendingPathComponent("recording.m4a")
-        try Data("audio".utf8).write(to: draftURL)
-        let clip = try signalStore.saveCaptureClip(
-            audioURL: draftURL,
-            duration: 4,
-            selectedModeName: "Focus"
-        )
-        signalStore.beginSignalAnalysis(for: clip, selectedModeName: "Focus")
-        await fulfillment(of: [analysisStarted], timeout: 2)
-
-        signalStore.quiesceForAccountDeletion()
-        signalStore.resetInMemoryStateForAccountDeletion()
-        let cleaner = LocalAccountDataCleaner(
-            standardDefaults: standardDefaults,
-            sharedDefaults: sharedDefaults,
-            documentsDirectory: documents,
-            temporaryDirectory: temporary,
-            applicationSupportDirectory: applicationSupport,
-            captureClipsDirectory: clips,
-            captureDraftsDirectory: drafts
-        )
-        try cleaner.purgePersistedAccountData()
-
-        analyzer.resolve(with: try makeLateSignalResponse(clipID: clipID))
-        await fulfillment(of: [analysisTaskFinished], timeout: 2)
-
-        XCTAssertTrue(signalStore.captureClips.isEmpty)
-        XCTAssertEqual(signalStore.signalMemoryState, SignalMemoryState())
-        XCTAssertTrue(signalStore.signalAnalysisClipIDsInFlight.isEmpty)
-        XCTAssertNil(standardDefaults.object(forKey: "jn_capture_clips_v1"))
-        XCTAssertNil(standardDefaults.object(forKey: "jn_signal_memory_state_v1"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: clips.path))
-    }
-
-    private func makeLateSignalResponse(clipID: UUID) throws -> BackendCaptureResponse {
-        let json = """
-        {
-          "contractVersion": 1,
-          "engineVersion": "account-boundary-test",
-          "operationId": "late-old-account-operation",
-          "baseMemoryRevision": 0,
-          "nextMemoryRevision": 1,
-          "requiresExactBaseRevision": true,
-          "capturePatch": {
-            "captureId": "\(clipID.uuidString)",
-            "transcript": "must not survive account deletion"
-          },
-          "memoryPatch": { "operations": [] },
-          "commentDecision": { "shouldShow": false },
-          "safety": { "isSafe": true }
-        }
-        """
-        return try JSONDecoder().decode(
-            BackendCaptureResponse.self,
-            from: Data(json.utf8)
-        )
     }
 }
 
@@ -623,7 +631,11 @@ final class NFCLiveActivityAccountBoundaryTests: XCTestCase {
             with: SessionLiveActivityHandle(
                 id: "late-old-account-activity",
                 activity: nil,
-                endImmediately: { staleActivityEnded.fulfill() }
+                state: .init(startDate: Date()),
+                endImmediately: { final in
+                    XCTAssertNil(final)
+                    staleActivityEnded.fulfill()
+                }
             )
         )
         await fulfillment(of: [staleActivityEnded], timeout: 2)
@@ -788,37 +800,6 @@ private enum TestFailure: Error {
     case unexpectedLiveActivityRequest
 }
 
-private final class DeferredSignalAnalyzer: SignalAnalyzing, @unchecked Sendable {
-    private let lock = NSLock()
-    private let onStart: @Sendable () -> Void
-    private var continuation: CheckedContinuation<BackendCaptureResponse, Error>?
-
-    init(onStart: @escaping @Sendable () -> Void) {
-        self.onStart = onStart
-    }
-
-    func analyzeCaptureClip(
-        _ clip: CaptureClip,
-        selectedModeName: String?,
-        context: SignalAnalysisContext
-    ) async throws -> BackendCaptureResponse {
-        try await withCheckedThrowingContinuation { continuation in
-            lock.lock()
-            self.continuation = continuation
-            lock.unlock()
-            onStart()
-        }
-    }
-
-    func resolve(with response: BackendCaptureResponse) {
-        lock.lock()
-        let continuation = continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(returning: response)
-    }
-}
-
 @MainActor
 private final class DeferredLiveActivityRequest {
     private let onStart: () -> Void
@@ -945,6 +926,15 @@ private final class AuthSignOutSpy: AccountDeletionAuthSigningOut {
 
 @MainActor
 private final class CleanerFixture {
+    let accountID = UUID()
+    let sampleGem = EchoGem(
+        id: UUID(),
+        card: EchoCard(
+            index: 0, language: "en", title: "The Crossroads",
+            insight: "Two options.", question: "Which matters?"
+        ),
+        savedAt: Date(timeIntervalSinceReferenceDate: 12)
+    )
     let rootDirectory: URL
     let documentsDirectory: URL
     let temporaryDirectory: URL
@@ -971,11 +961,11 @@ private final class CleanerFixture {
             isDirectory: true
         )
         captureClipsDirectory = documentsDirectory.appendingPathComponent(
-            CaptureAudioFileStore.clipsDirectoryName,
+            "CaptureClips",
             isDirectory: true
         )
         captureDraftsDirectory = temporaryDirectory.appendingPathComponent(
-            CaptureAudioFileStore.draftDirectoryName,
+            "CaptureDrafts",
             isDirectory: true
         )
         legacyAudio = documentsDirectory.appendingPathComponent("legacy.m4a")
@@ -996,10 +986,12 @@ private final class CleanerFixture {
             sharedDefaults: sharedDefaults,
             documentsDirectory: documentsDirectory,
             temporaryDirectory: temporaryDirectory,
-            applicationSupportDirectory: applicationSupportDirectory,
-            captureClipsDirectory: captureClipsDirectory,
-            captureDraftsDirectory: captureDraftsDirectory
+            applicationSupportDirectory: applicationSupportDirectory
         )
+    }
+
+    func gemStore(for owner: UUID) -> EchoGemStore {
+        EchoGemStore(accountID: owner, applicationSupportDirectory: applicationSupportDirectory)
     }
 
     func populateDefaults() {
@@ -1090,7 +1082,7 @@ private final class CleanerFixture {
 @MainActor
 private final class PostHogFixture {
     static let bundleIdentifier = "stilltschoni.justnoiseradio"
-    static let apiKey = "test-api-key"
+    nonisolated static let apiKey = "test-api-key"
 
     let rootDirectory: URL
     let applicationSupportDirectory: URL

@@ -11,4 +11,8 @@ struct Schedule: Identifiable, Codable, Equatable {
     var repeatWeekdays: [Weekday] = []
     var isEnabled: Bool = true
     var lastFireDate: Date? = nil
+
+    func isUpcoming(at now: Date) -> Bool {
+        isEnabled && (!repeatWeekdays.isEmpty || date > now)
+    }
 }

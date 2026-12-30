@@ -1,104 +1,93 @@
-//
-//  SchedulesView.swift
-//
 import SwiftUI
 import FamilyControls
 
-// Monday → Sunday visual order
-private let weekdayOrder: [Int] = [2, 3, 4, 5, 6, 7, 1]   // 1 = Sun, 2 = Mon, …, 7 = Sat
-private let weekdayShortByWD = ["", "S", "M", "T", "W", "T", "F", "S"] // index 1..7
+struct ScheduleReadFailure: View {
+    @EnvironmentObject private var model: NFCViewModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Couldn’t load your schedules")
+                .font(.headline)
+            Text("Your saved data is still on this device. Try loading it again before making changes.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Try again") {
+                model.loadSchedules()
+                model.consumeScheduleFireMarkers()
+            }
+            .font(.headline)
+            .frame(minHeight: 44)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal)
+    }
+}
 
 struct SchedulesView: View {
     @EnvironmentObject var nfcViewModel: NFCViewModel
+    @ObservedObject private var authorization = AuthorizationCenter.shared
+    @AppStorage(SharedKeys.activeScheduleIdKey, store: JNShared.suite) private var armedID = ""
+    @AppStorage(SharedKeys.activeModeIdKey, store: JNShared.suite) private var armedModeID = ""
+    @AppStorage(SharedKeys.plannedStartKey, store: JNShared.suite) private var plannedEpoch = 0
+    @State private var showingNewMode = false
     @State private var showingNewSchedule = false
     @State private var editingSchedule: Schedule?
 
+    // Use the time chosen by DeviceActivityBridge, including its lead time.
+    // An armed ID on its own does not indicate that a schedule will run.
+    private var next: (scheduleID: UUID, date: Date)? {
+        guard authorization.authorizationStatus.allowsBlocking,
+              !nfcViewModel.isAppsBlocked,
+              let schedule = nfcViewModel.schedules.first(where: { $0.id.uuidString == armedID }),
+              schedule.isEnabled, schedule.modeId.uuidString == armedModeID,
+              let mode = nfcViewModel.modes.first(where: { $0.id == schedule.modeId }),
+              mode.selectedApps.hasBlockingTargets else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(plannedEpoch))
+        return date > Date() ? (schedule.id, date) : nil
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if AuthorizationCenter.shared.authorizationStatus != .approved {
-                    Text("Enable Screen Time access to run schedules automatically.")
-                        .foregroundColor(.red)
-                        .font(.footnote)
+        Group {
+            if nfcViewModel.scheduleStorageUnavailable {
+                ScrollView {
+                    ScheduleReadFailure().padding(.vertical, 36)
                 }
-
-                if nfcViewModel.schedules.isEmpty {
-                    Text("No schedules yet. Tap + to create one.")
-                        .foregroundColor(.gray)
-                        .italic()
-                } else {
-                    ForEach(nfcViewModel.schedules, id: \.id) { schedule in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(schedule.name).font(.headline)
-
-                                scheduleSubtitle(schedule)
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
-
-                                WeekdayDots(selected: Set(schedule.repeatWeekdays))
-                                    .opacity(schedule.repeatWeekdays.isEmpty ? 0 : 1)
-
-                                if let fired = schedule.lastFireDate {
-                                    Text("Last used: \(fired.formatted(date: .abbreviated, time: .shortened))")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-
-                            Spacer()
-
-                            Toggle("",
-                                   isOn: Binding(
-                                       get: {
-                                           nfcViewModel.schedules.first(where: { $0.id == schedule.id })?.isEnabled ?? false
-                                       },
-                                       set: { newValue in
-                                           handleToggle(scheduleId: schedule.id, newValue: newValue)
-                                       }
-                                   )
-                            )
-                            .labelsHidden()
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            editingSchedule = schedule
-                        }
-                    }
-                    .onDelete { indexSet in
-                        nfcViewModel.deleteSchedule(at: indexSet)   // saveSchedules() → rebalanceArming() runs inside
-                        resyncNudges()
-                    }
-                }
-            }
-            .navigationTitle("Schedules")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showingNewSchedule = true } label: { Image(systemName: "plus") }
-                }
-            }
-            // Create
-            .sheet(isPresented: $showingNewSchedule, onDismiss: {
-                nfcViewModel.consumeScheduleFireMarkers()
-                resyncNudges()
-            }) {
-                NewScheduleView()
-                    .environmentObject(nfcViewModel)
-            }
-            // Edit
-            .sheet(item: $editingSchedule, onDismiss: {
-                // The model's schedules observer has already persisted and rebalanced the edit.
-                nfcViewModel.consumeScheduleFireMarkers()
-                resyncNudges()
-            }) { schedule in
-                NewScheduleView(editingSchedule: schedule)
-                    .environmentObject(nfcViewModel)
+                .mainTabPanel()
+                .padding(8)
+            } else {
+                list
             }
         }
-        .onAppear {
+        .sheet(isPresented: $showingNewMode) {
+            CreateModeView(isPresented: $showingNewMode).environmentObject(nfcViewModel)
+        }
+        .sheet(isPresented: $showingNewSchedule, onDismiss: {
             nfcViewModel.consumeScheduleFireMarkers()
-            resyncNudges()
+        }) {
+            NewScheduleView().environmentObject(nfcViewModel)
         }
+        .sheet(item: $editingSchedule, onDismiss: {
+            nfcViewModel.consumeScheduleFireMarkers()
+        }) { schedule in
+            NewScheduleView(editingSchedule: schedule).environmentObject(nfcViewModel)
+        }
+        .onAppear { nfcViewModel.consumeScheduleFireMarkers() }
+    }
+
+    private var list: some View {
+        ScheduleListContent(
+            schedules: nfcViewModel.schedules, modes: nfcViewModel.modes,
+            authorized: authorization.authorizationStatus.allowsBlocking, next: next,
+            edit: { editingSchedule = $0 }, setEnabled: handleToggle,
+            delete: { nfcViewModel.deleteSchedule(at: $0) },
+            add: {
+                if nfcViewModel.modes.isEmpty {
+                    showingNewMode = true
+                } else {
+                    showingNewSchedule = true
+                }
+            }
+        )
     }
 
     // MARK: - Toggle handling
@@ -115,54 +104,20 @@ struct SchedulesView: View {
             return
         }
 
-        if newValue {
+        if newValue, schedule.repeatWeekdays.isEmpty,
+           schedule.date < ScheduleEditorTime().earliest {
+            // An expired one-off needs a new, explicit date. Cancel leaves it off.
+            var draft = schedule
+            draft.isEnabled = true
+            draft.lastFireDate = nil
+            editingSchedule = draft
+        } else if newValue {
             // Enable → clear old fire stamp (so UI shows upcoming), persist, and LET REBALANCER PICK THE WINNER.
             nfcViewModel.schedules[idx].isEnabled = true
             nfcViewModel.clearLastFireIfRearming(schedule.id)
         } else {
             // Disable → persist; rebalancer will stop current and choose next (or clear if none).
             nfcViewModel.schedules[idx].isEnabled = false
-        }
-
-        // No direct DeviceActivityBridge.sync(...) here. That is the whole fix.
-        resyncNudges()
-    }
-
-    // MARK: - Helpers
-    private func resyncNudges() {
-        NotificationManager.shared.syncPreferredTimeFromSchedules()
-        NotificationManager.shared.scheduleDailyPreSessionNudgeIfNeeded()
-        NotificationManager.shared.scheduleDailyStreakSave()
-
-    }
-
-    @ViewBuilder
-    private func scheduleSubtitle(_ schedule: Schedule) -> some View {
-        let time = schedule.date.formatted(
-            date: schedule.repeatWeekdays.isEmpty ? .abbreviated : .omitted,
-            time: .shortened
-        )
-        let modeName = nfcViewModel.modes.first(where: { $0.id == schedule.modeId })?.name ?? "Unknown Mode"
-        Text("\(modeName) • \(time)")
-            .foregroundColor(modeName == "Unknown Mode" ? .red : .secondary)
-    }
-}
-
-// MARK: - Weekday Dots
-private struct WeekdayDots: View {
-    let selected: Set<Int> // 1..7
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(weekdayOrder, id: \.self) { wd in
-                Circle()
-                    .fill(selected.contains(wd) ? Color.accentColor : Color.gray.opacity(0.3))
-                    .frame(width: 8, height: 8)
-                    .overlay(
-                        Text(weekdayShortByWD[wd])
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.clear)
-                    )
-            }
         }
     }
 }

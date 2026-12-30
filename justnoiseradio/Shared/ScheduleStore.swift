@@ -17,25 +17,31 @@ struct ScheduleStore {
         self.legacyDefaults = legacyDefaults
     }
 
-    func load() -> [Schedule] {
-        if let data = sharedDefaults.data(forKey: SharedKeys.allSchedulesKey),
-           let schedules = try? JSONDecoder().decode([Schedule].self, from: data) {
-            return schedules
+    /// An absent store is empty. A present but unreadable store must survive for recovery.
+    func load() -> [Schedule]? {
+        if let value = sharedDefaults.object(forKey: SharedKeys.allSchedulesKey) {
+            guard let data = value as? Data else { return nil }
+            return try? JSONDecoder().decode([Schedule].self, from: data)
         }
 
-        guard let legacyData = legacyDefaults.data(forKey: SharedKeys.legacySchedulesKey),
-              let schedules = try? JSONDecoder().decode([Schedule].self, from: legacyData) else {
-            return []
-        }
-
-        save(schedules)
+        guard let legacy = legacyDefaults.object(forKey: SharedKeys.legacySchedulesKey) else { return [] }
+        guard let data = legacy as? Data,
+              let schedules = try? JSONDecoder().decode([Schedule].self, from: data),
+              write(data) else { return nil }
         legacyDefaults.removeObject(forKey: SharedKeys.legacySchedulesKey)
         return schedules
     }
 
-    func save(_ schedules: [Schedule]) {
-        guard let data = try? JSONEncoder().encode(schedules) else { return }
+    /// Recheck the source on every write, including automatic updates after a scheduled start.
+    @discardableResult
+    func save(_ schedules: [Schedule], replacing expected: [Schedule]? = nil) -> Bool {
+        guard let current = load(), expected == nil || current == expected,
+              let data = try? JSONEncoder().encode(schedules) else { return false }
+        return write(data)
+    }
+
+    private func write(_ data: Data) -> Bool {
         sharedDefaults.set(data, forKey: SharedKeys.allSchedulesKey)
-        sharedDefaults.synchronize()
+        return sharedDefaults.synchronize() && sharedDefaults.data(forKey: SharedKeys.allSchedulesKey) == data
     }
 }

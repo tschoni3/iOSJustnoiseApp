@@ -1,4 +1,4 @@
-<img align="right" width="72" alt="" src="https://raw.githubusercontent.com/tschoni3/iOSJustnoiseApp/ios-1.1.3-82/justnoiseradio/Assets.xcassets/JustNoiseB3.appiconset/B3.png">
+<img align="right" width="72" alt="" src="./justnoiseradio/Assets.xcassets/JustNoiseB3.appiconset/B3.png">
 
 # JustNoise for iPhone
 
@@ -6,13 +6,13 @@ Choose the apps you want to pause. Tap your iPhone on a physical Zap to block th
 
 ## Latest iOS build · 1.1.3 (82)
 
-**[Browse build 82][source]** · [Download source ZIP][zip] · [All version tags][tags]
+**[Download the source ZIP][zip]** · [Build 82 snapshot][source] · [All version tags][tags]
 
-Use the tagged source above for the TestFlight build. The project on `main` is an earlier version.
+`main` includes the six-screen onboarding and Echo from TestFlight build 82. If you already have the repository, switch to `main` and pull the latest changes.
 
 **On iPhone** — Invited testers can open TestFlight, select JustNoise and look for **1.1.3 (82)**. Updating keeps your existing onboarding progress.
 
-**In Xcode** — Open `justnoise.xcodeproj` from the tagged source, choose the `justnoiseradio` scheme and select an iPhone running iOS 18 or later. Use a physical iPhone for Screen Time and NFC checks. See [archive and verification instructions][checks].
+**In Xcode** — Open `justnoise.xcodeproj` from the repository root, choose the `justnoiseradio` scheme and select an iPhone running iOS 18 or later. Use a physical iPhone for Screen Time and NFC checks. See [archive and verification instructions][checks].
 
 ## Review the new onboarding
 
@@ -27,13 +27,13 @@ On a fresh install, enter **5 hours**. Each dot represents one month across 70 y
 | Echo during a focus session | [How to open and test Echo][echo] |
 
 [source]: https://github.com/tschoni3/iOSJustnoiseApp/tree/ios-1.1.3-82
-[zip]: https://github.com/tschoni3/iOSJustnoiseApp/archive/refs/tags/ios-1.1.3-82.zip
+[zip]: https://github.com/tschoni3/iOSJustnoiseApp/archive/refs/heads/main.zip
 [tags]: https://github.com/tschoni3/iOSJustnoiseApp/tags
-[checks]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/docs/RELEASE_VERIFICATION.md
-[story]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/OnboardingStory.swift
-[timing]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/StoryProgress.swift
-[grain]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/StoryAtmosphere.swift
-[illustrations]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/StoryIllustrations.swift
-[art]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/OnboardingZapArtwork.swift
-[pair]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/justnoiseradio/Features/Onboarding/NFCActivationView.swift
-[echo]: https://github.com/tschoni3/iOSJustnoiseApp/blob/ios-1.1.3-82/docs/IOS_ECHO.md
+[checks]: ./docs/RELEASE_VERIFICATION.md
+[story]: ./justnoiseradio/Features/Onboarding/OnboardingStory.swift
+[timing]: ./justnoiseradio/Features/Onboarding/StoryProgress.swift
+[grain]: ./justnoiseradio/Features/Onboarding/StoryAtmosphere.swift
+[illustrations]: ./justnoiseradio/Features/Onboarding/StoryIllustrations.swift
+[art]: ./justnoiseradio/Features/Onboarding/OnboardingZapArtwork.swift
+[pair]: ./justnoiseradio/Features/Onboarding/NFCActivationView.swift
+[echo]: ./docs/IOS_ECHO.md

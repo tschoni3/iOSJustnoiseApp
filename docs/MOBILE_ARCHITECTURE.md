@@ -1,5 +1,20 @@
 # Mobile architecture
 
+## Focus app after cleanup
+
+Debug and Release share the same single Zap surface. ActivityKit on iOS and the
+Android Live Update project the current timer. Neither app schedules reminder
+messages. The iOS app cancels old reminder requests when launched after upgrade.
+Emergency Unzap is available directly on the running iOS screen.
+
+Capture, Signal, weekly insights and the journal have no app runtime. No audio
+work is resumed at launch. History reads only focus fields and retains old records
+when another Zap is saved. The deletion coordinator still handles older data
+after confirmed account deletion. See `MOBILE_BEHAVIOR_V1.md` for the upgrade
+boundary and `RELEASE_VERIFICATION.md` for device checks.
+
+## Earlier architecture decisions
+
 Status: target architecture, version 1.0.1
 
 ## Decision

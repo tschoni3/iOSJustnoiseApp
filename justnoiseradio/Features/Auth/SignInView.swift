@@ -1,57 +1,406 @@
-// SignInView.swift
-
-import SwiftUI
 import AuthenticationServices
-import Supabase
 import GoogleSignIn
+import Supabase
+import SwiftUI
 
-// MARK: - String Extension for Validations
 extension String {
     var isValidEmail: Bool {
-        // Basic regex for email validation
-        let emailRegEx = "[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}"
-        return NSPredicate(format: "SELF MATCHES %@", emailRegEx).evaluate(with: self)
+        let pattern = "[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}"
+        return NSPredicate(format: "SELF MATCHES %@", pattern).evaluate(with: self)
     }
-    
-    var isStrongPassword: Bool {
-        // Require a minimum of 6 characters; adjust criteria as needed.
-        return self.count >= 6
-    }
+
+    var isStrongPassword: Bool { count >= 6 }
 }
 
-// MARK: - Custom Button Style
-struct AuthButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(configuration.isPressed ? Color.blue.opacity(0.7) : Color.blue)
-            .foregroundColor(.white)
-            .cornerRadius(100)
+enum AccountStep: Hashable {
+    case connected, signup, login, verify, reset, sent
+
+    static func entry(isInitialSetup: Bool) -> Self {
+        isInitialSetup ? .connected : .login
+    }
+
+    var isConfirmation: Bool { self == .verify || self == .sent }
+}
+
+struct SignInView: View {
+    private let isInitialSetup: Bool
+    @EnvironmentObject private var manager: SupabaseManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var page: AccountStep
+    @State private var verifyOrigin: AccountStep = .signup
+    @State private var signupOrigin: AccountStep = .connected
+    @State private var email = ""
+    @State private var password = ""
+    @State private var pending = false
+    @State private var message: String?
+    @State private var sentAgain = false
+    @FocusState private var emailFocused: Bool
+    @FocusState private var passwordFocused: Bool
+
+    init(isInitialSetup: Bool = false) {
+        self.isInitialSetup = isInitialSetup
+        _page = State(initialValue: .entry(isInitialSetup: isInitialSetup))
+    }
+
+    private var backDestination: AccountStep? {
+        switch page {
+        case .connected: nil
+        case .login: isInitialSetup ? .connected : nil
+        case .signup: signupOrigin
+        case .verify: verifyOrigin
+        case .reset: .login
+        case .sent: .reset
+        }
+    }
+
+    var body: some View {
+        let tint = page.isConfirmation || page == .connected ? AccountTone.aqua : AccountTone.iris
+        AccountScreen(tint: tint, back: backDestination.map { destination in { move(to: destination) } }) {
+            switch page {
+            case .connected: connected
+            case .login, .signup: credentials
+            case .verify, .sent: inbox
+            case .reset: reset
+            }
+        }
+        .id(page)
+        .transition(.opacity)
+        .disabled(pending)
+        .overlay { if pending { AccountProgress() } }
+        .alert("Try again", isPresented: Binding(
+            get: { message != nil },
+            set: { if !$0 { message = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: message ?? "")
+        }
+        .onOpenURL { url in
+            if url.scheme?.hasPrefix("com.googleusercontent.apps.") == true {
+                _ = GIDSignIn.sharedInstance.handle(url)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jnPasswordDidChange)) { _ in
+            move(to: .login)
+        }
+    }
+
+    private var connected: some View {
+        Group {
+            Spacer(minLength: 18)
+            JNOnboardingOrbit(tint: AccountTone.aqua)
+                .frame(width: 210, height: 210)
+                .overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 58, weight: .medium))
+                        .foregroundStyle(AccountTone.aqua)
+                }
+                .accessibilityHidden(true)
+                .jnAppear()
+            AccountHeading("Zap connected.", body: "Nothing’s blocked yet.\nSign up or log in to finish setup.")
+                .padding(.top, 24)
+            Spacer(minLength: 28)
+            providers.jnAppear(0.32)
+            AccountAction("Continue with email") { move(to: .signup) }
+                .padding(.top, 12)
+            AccountLink("Log in") { move(to: .login) }
+                .padding(.top, 8)
+            policies.padding(.top, 14)
+        }
+    }
+
+    @ViewBuilder private var credentials: some View {
+        if page == .signup {
+            Spacer(minLength: 16)
+            AccountEmblem(symbol: "envelope")
+            AccountHeading("Create your account", body: "Use your email to sign up.")
+                .padding(.top, 30)
+            Spacer(minLength: 30)
+        } else {
+            Spacer(minLength: 16)
+            AccountHeading("Log in")
+            providers.padding(.top, 32)
+            HStack(spacing: 16) {
+                Rectangle().fill(.white.opacity(0.20)).frame(height: 1)
+                Text("or use email").font(.footnote).foregroundStyle(AccountTone.detail)
+                    .fixedSize(horizontal: true, vertical: false)
+                Rectangle().fill(.white.opacity(0.20)).frame(height: 1)
+            }
+            .padding(.vertical, 22)
+        }
+
+        credentialFields
+
+        if page == .signup {
+            Text("Use at least 6 characters.")
+                .font(.footnote)
+                .foregroundStyle(AccountTone.detail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+            Spacer(minLength: 26)
+            AccountLink("Already have an account? Log in") { move(to: .login) }
+            AccountAction("Create account", action: submitCredentials).padding(.top, 14)
+        } else {
+            AccountLink("Forgot password?") { move(to: .reset) }
+                .foregroundStyle(AccountTone.iris)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 4)
+            Spacer(minLength: 4)
+            AccountLink("New here? Create an account") { move(to: .signup) }
+            AccountAction("Log in", action: submitCredentials).padding(.top, 14)
+        }
+        if !isInitialSetup { policies.padding(.top, 8) }
+    }
+
+    private var credentialFields: some View {
+        Group {
+            AccountField(title: "Email", value: $email, kind: .username, submitLabel: .next,
+                         submit: { passwordFocused = true }, focus: $emailFocused)
+            AccountField(title: "Password", value: $password,
+                         kind: page == .signup ? .newPassword : .password,
+                         submit: submitCredentials, focus: $passwordFocused)
+                .padding(.top, 20)
+        }
+    }
+
+    private var reset: some View {
+        Group {
+            Spacer(minLength: 18)
+            AccountEmblem(symbol: "key", size: 90)
+            AccountHeading("Forgot your password?", body: "Enter your email and we’ll send you a link to reset it.")
+                .padding(.top, 42)
+            resetField.padding(.top, 54)
+            Spacer(minLength: 32)
+            AccountAction("Send reset link", action: requestReset)
+        }
+    }
+
+    private var resetField: some View {
+        AccountField(title: "Email", value: $email, kind: .emailAddress,
+                     submit: requestReset, focus: $emailFocused)
+    }
+
+    @ViewBuilder private var inbox: some View {
+        Spacer(minLength: 36)
+        AccountEmblem(symbol: page == .verify ? "envelope" : "paperplane",
+                      tint: AccountTone.aqua, size: 110)
+        AccountHeading("Check your inbox.").padding(.top, 60)
+        if page == .verify {
+            VStack(spacing: 6) {
+                Text("Open the link we sent to")
+                Text(verbatim: email)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.white)
+                    .privacySensitive()
+                Text("Then come back here to finish.").padding(.top, 6)
+            }
+            .multilineTextAlignment(.center)
+            .foregroundStyle(AccountTone.detail)
+            .padding(.top, 16)
+            Spacer(minLength: 28)
+            if sentAgain {
+                Text("Email sent. Check your inbox.")
+                    .font(.footnote)
+                    .foregroundStyle(AccountTone.aqua)
+            }
+            AccountLink("Resend email") {
+                perform {
+                    try await manager.client.auth.resend(email: email, type: .signup)
+                    sentAgain = true
+                }
+            }
+            AccountAction("I’ve confirmed my email", action: submitCredentials).padding(.top, 14)
+        } else {
+            Text("If there’s an account with that email, you’ll get a link to reset your password.")
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .foregroundStyle(AccountTone.detail)
+                .padding(.top, 18)
+            Spacer(minLength: 28)
+            AccountLink("Try a different email") { move(to: .reset) }
+            AccountAction("Back to login") { move(to: .login) }.padding(.top, 14)
+        }
+    }
+
+    private var providers: some View {
+        VStack(spacing: 12) {
+            SignInWithAppleButton(.continue) { request in
+                request.requestedScopes = [.email, .fullName]
+            } onCompletion: { result in
+                perform {
+                    guard let credential = try result.get().credential as? ASAuthorizationAppleIDCredential,
+                          let token = credential.identityToken,
+                          let idToken = String(data: token, encoding: .utf8) else {
+                        message = String(localized: "Apple couldn’t sign you in. Please try again.")
+                        return
+                    }
+                    try await manager.client.auth.signInWithIdToken(
+                        credentials: .init(provider: .apple, idToken: idToken)
+                    )
+                }
+            }
+            .signInWithAppleButtonStyle(.black)
+            .frame(height: 56)
+            .clipShape(Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.24)).allowsHitTesting(false))
+
+            Button {
+                perform { try await GoogleSignInManager.shared.signIn() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image("google_icon").resizable().frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text("Continue with Google")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 12)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(Color(white: 0.095), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.15)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var policies: some View {
+        HStack(spacing: 12) {
+            Link(destination: URL(string: "https://store.justnoise.shop/policies/terms-of-service")!) {
+                Text("Terms of Use").underline().frame(minHeight: 44)
+            }
+            Text("·").accessibilityHidden(true)
+            Link(destination: URL(string: "https://store.justnoise.shop/policies/privacy-policy")!) {
+                Text("Privacy Policy").underline().frame(minHeight: 44)
+            }
+        }
+        .tint(AccountTone.detail)
+        .foregroundStyle(AccountTone.detail)
+        .font(.footnote)
+    }
+
+    // Only the app's AuthSessionStore advances an authenticated user to Home.
+    private func move(to next: AccountStep) {
+        emailFocused = false
+        passwordFocused = false
+        message = nil
+        sentAgain = false
+        if next == .verify {
+            verifyOrigin = page
+        } else {
+            password = ""
+        }
+        if next == .signup && page != .verify { signupOrigin = page }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) {
+            page = next
+        }
+    }
+
+    private func validateEmail() -> Bool {
+        email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard email.isValidEmail else {
+            message = String(localized: "Please enter a valid email address.")
+            return false
+        }
+        return true
+    }
+
+    private func requestReset() {
+        guard validateEmail() else { return }
+        perform {
+            try await PasswordRecovery.request(email: email, manager: manager)
+            move(to: .sent)
+        }
+    }
+
+    private func submitCredentials() {
+        guard validateEmail() else { return }
+        guard !password.isEmpty else {
+            message = String(localized: "Please enter your password.")
+            return
+        }
+        if page == .signup && !password.isStrongPassword {
+            message = String(localized: "Use at least 6 characters.")
+            return
+        }
+        perform {
+            if page == .signup {
+                let exists: PostgrestResponse<Bool> = try await manager.client
+                    .rpc("check_duplicate_user", params: ["p_email": email])
+                    .execute()
+                if exists.value {
+                    message = String(localized: "An account with this email already exists. Try logging in.")
+                    return
+                }
+                let response = try await manager.client.auth.signUp(email: email, password: password)
+                if response.session == nil { move(to: .verify) }
+            } else {
+                // A confirmation tap must prove the session, even after returning from Mail.
+                try await manager.client.auth.signIn(email: email, password: password)
+            }
+        }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !pending else { return }
+        emailFocused = false
+        passwordFocused = false
+        pending = true
+        message = nil
+        sentAgain = false
+        Task { @MainActor in
+            defer { pending = false }
+            do {
+                try await action()
+            } catch let error as ASAuthorizationError where error.code == .canceled {
+                return
+            } catch let error as GIDSignInError where error.code == .canceled {
+                return
+            } catch let error as AuthError where error.errorCode == .emailNotConfirmed && page == .login {
+                move(to: .verify)
+            } catch let error as AuthError where error.errorCode == .emailNotConfirmed {
+                message = String(localized: "Open the link in your email first, then try again.")
+            } catch let error as AuthError where error.errorCode == .invalidCredentials {
+                if page == .verify { move(to: .login) }
+                message = String(localized: "Check your email and password, then try again.")
+            } catch let error as AuthError where error.errorCode == .overEmailSendRateLimit || error.errorCode == .overRequestRateLimit {
+                message = String(localized: "Please wait a minute before trying again.")
+            } catch let error as AuthError where error.errorCode == .weakPassword {
+                message = String(localized: "Choose a stronger password and try again.")
+            } catch {
+                message = String(localized: "Couldn’t finish that request. Check your connection and try again.")
+            }
+        }
     }
 }
 
 // MARK: - Google Sign In Manager
-class GoogleSignInManager: NSObject, ObservableObject {
+@MainActor
+private final class GoogleSignInManager {
     static let shared = GoogleSignInManager()
-    
+
     func signIn() async throws {
-        guard let windowScene = await UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let presentingVC = await windowScene.windows.first?.rootViewController else {
+        guard let windowScene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
+              let presentingVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
             throw NSError(domain: "GoogleSignIn", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: "No presenting view controller found."])
         }
-        
-        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: "60378924357-at4eeqslt180ca999e97i9tt785qt4rb.apps.googleusercontent.com")
+
+        // The app target already supplies its client ID and return scheme via Info.plist.
+        guard let id = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String else {
+            throw URLError(.badServerResponse)
+        }
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: id)
         let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presentingVC)
         guard let idToken = result.user.idToken?.tokenString else {
             throw NSError(domain: "GoogleSignIn", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: "No idToken found."])
         }
-        
+
         let accessToken = result.user.accessToken.tokenString
         let nonce = decodeNonce(from: idToken)
-        
+
         try await SupabaseManager.shared.client.auth.signInWithIdToken(
             credentials: .init(
                 provider: .google,
@@ -60,10 +409,9 @@ class GoogleSignInManager: NSObject, ObservableObject {
                 nonce: nonce
             )
         )
-        
-        print("Successfully signed in with Google")
+
     }
-    
+
     private func decodeNonce(from idToken: String) -> String? {
         let segments = idToken.split(separator: ".")
         guard segments.count > 1 else { return nil }
@@ -80,574 +428,12 @@ class GoogleSignInManager: NSObject, ObservableObject {
     }
 }
 
-// MARK: - Google Sign In Button (Reusable)
-struct GoogleSignInButton: View {
-    var title: String
-    var action: () -> Void
-    
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Image("google_icon") // Ensure you add your google_icon asset
-                    .resizable()
-                    .frame(width: 14, height: 14)
-                Text(title)
-                    .font(.headline)
-            }
-            .foregroundColor(.black)
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(Color.white)
-            .cornerRadius(8)
-        }
-    }
+#Preview("After pairing") {
+    SignInView(isInitialSetup: true)
+        .environmentObject(SupabaseManager.shared)
 }
 
-// MARK: - Sign In Screen
-struct SignInView: View {
-    @State private var email = ""
-    @State private var password = ""
-    @State private var isProcessing = false
-    @State private var authMessage: String?
-    @State private var showForgotPassword = false
-    
-    @EnvironmentObject var supabaseManager: SupabaseManager
-    
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Color(red: 21/255, green: 21/255, blue: 21/255)
-                    .ignoresSafeArea()
-                VStack(spacing: 16) {
-                    Spacer().frame(height: 40)
-                    
-                    // App Icon
-                    Image("Icon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 84, height: 84)
-                        .cornerRadius(16)
-                    
-                    // Header
-                    VStack(spacing: 4) {
-                        Text("Log in to Justnoise")
-                            .font(.title)
-                            .bold()
-                            .foregroundColor(.white)
-                        HStack {
-                            Text("Don't have an account?")
-                                .foregroundColor(.white)
-                                .font(.subheadline)
-                            NavigationLink(destination: SignUpView()) {
-                                Text("Sign up.")
-                                    .foregroundColor(.blue)
-                                    .font(.subheadline)
-                            }
-                        }
-                    }
-                    .padding(.top, 8)
-                    
-                    Spacer().frame(height: 20)
-                    
-                    // Email & Password Fields
-                    VStack(spacing: 12) {
-                        TextField("Email", text: $email)
-                            .foregroundColor(.white)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .padding()
-                            .background(Color(.systemGray2).opacity(0.2))
-                            .cornerRadius(8)
-                        
-                        SecureField("Password", text: $password)
-                            .foregroundColor(.white)
-                            .padding()
-                            .background(Color(.systemGray2).opacity(0.2))
-                            .cornerRadius(8)
-                    }
-                    .padding(.horizontal)
-                    
-                    // Forgot Password Link
-                    Button {
-                        showForgotPassword = true
-                    } label: {
-                        Text("Forgot password?")
-                            .font(.footnote)
-                            .foregroundColor(.white.opacity(0.8))
-                    }
-                    .sheet(isPresented: $showForgotPassword) {
-                        ForgotPasswordView(email: $email)
-                            .environmentObject(supabaseManager)
-                    }
-                    
-                    // Primary Action Button for Sign In
-                    Button(action: {
-                        Task { await handleSignIn() }
-                    }) {
-                        if isProcessing {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                        } else {
-                            Text("Continue")
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                                .frame(height: 25)
-                        }
-                    }
-                    .buttonStyle(AuthButtonStyle())
-                    .padding(.horizontal)
-                    
-                    // Display authentication messages
-                    if let authMessage = authMessage {
-                        Text(authMessage)
-                            .foregroundColor(authMessage.contains("failed") ? .red : .green)
-                            .font(.caption)
-                            .padding(.top, 4)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                    
-                    // Divider
-                    HStack {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 1)
-                            .padding(.horizontal)
-                        Text("or")
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                        Rectangle()
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 1)
-                            .padding(.horizontal)
-                    }
-                    .padding(.vertical, 10)
-                    
-                    // Alternative Login Methods
-                    VStack(spacing: 12) {
-                        GoogleSignInButton(title: "Login with Google") {
-                            Task {
-                                do {
-                                    try await GoogleSignInManager.shared.signIn()
-                                } catch {
-                                    print("Google Sign In error: \(error)")
-                                    authMessage = "Google Sign In failed: \(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .frame(height: 45)
-                        .padding(.horizontal)
-                        
-                        SignInWithAppleButton { request in
-                            request.requestedScopes = [.email, .fullName]
-                        } onCompletion: { result in
-                            Task {
-                                do {
-                                    guard let credential = try result.get().credential as? ASAuthorizationAppleIDCredential,
-                                          let idTokenData = credential.identityToken,
-                                          let idToken = String(data: idTokenData, encoding: .utf8) else { return }
-                                    
-                                    try await supabaseManager.client.auth.signInWithIdToken(
-                                        credentials: .init(provider: .apple, idToken: idToken)
-                                    )
-                                    print("Apple Sign In succeeded")
-                                } catch {
-                                    print("Apple Sign In error: \(error)")
-                                    authMessage = "Apple Sign In failed: \(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .signInWithAppleButtonStyle(.white)
-                        .frame(height: 45)
-                        .padding(.horizontal)
-                    }
-                    
-                    Spacer()
-                    
-                    // Footer Legal Disclaimer
-                    Text("By signing in, you agree to our terms of use, and privacy policy.")
-                        .font(.footnote)
-                        .foregroundColor(.white.opacity(0.6))
-                        .padding(.horizontal, 50)
-                        .padding(.bottom, 20)
-                        .multilineTextAlignment(.center)
-                }
-            }
-            .navigationBarHidden(true)
-        }
-    }
-    
-    // MARK: - Handle Sign In
-    func handleSignIn() async {
-        isProcessing = true
-        authMessage = nil
-        
-        guard !email.isEmpty, !password.isEmpty else {
-            authMessage = "Please enter both email and password."
-            isProcessing = false
-            return
-        }
-        
-        do {
-            try await supabaseManager.client.auth.signIn(email: email, password: password)
-            print("Sign In succeeded.")
-        } catch {
-            authMessage = "Sign In failed: \(error.localizedDescription)"
-            print("Sign In error: \(error)")
-        }
-        
-        isProcessing = false
-    }
-}
-
-// MARK: - Sign Up Screen
-struct SignUpView: View {
-    @State private var email = ""
-    @State private var password = ""
-    @State private var isProcessing = false
-    @State private var authMessage: String?
-    @State private var showForgotPassword = false
-    
-    @EnvironmentObject var supabaseManager: SupabaseManager
-    @Environment(\.dismiss) var dismiss
-
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Color(red: 21/255, green: 21/255, blue: 21/255)
-                    .ignoresSafeArea()
-                VStack(spacing: 16) {
-                    Spacer().frame(height: 40)
-                    
-                    // App Icon
-                    Image("Icon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 84, height: 84)
-                        .cornerRadius(16)
-                    
-                    // Header
-                    VStack(spacing: 4) {
-                        Text("Create a Justnoise account")
-                            .font(.title)
-                            .bold()
-                            .foregroundColor(.white)
-                        HStack {
-                            Text("Already have an account?")
-                                .foregroundColor(.white)
-                                .font(.subheadline)
-                            Button(action: {
-                                dismiss()
-                            }) {
-                                Text("Log in.")
-                                    .foregroundColor(.blue)
-                                    .font(.subheadline)
-                            }
-                        }
-                    }
-                    .padding(.top, 8)
-                    
-                    Spacer().frame(height: 20)
-                    
-                    // Email & Password Fields
-                    VStack(spacing: 12) {
-                        TextField("Email", text: $email)
-                            .foregroundColor(.white)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .padding()
-                            .background(Color(.systemGray2).opacity(0.2))
-                            .cornerRadius(8)
-                        
-                        SecureField("Password", text: $password)
-                            .foregroundColor(.white)
-                            .padding()
-                            .background(Color(.systemGray2).opacity(0.2))
-                            .cornerRadius(8)
-                    }
-                    .padding(.horizontal)
-                    
-                    // Forgot Password Link
-                    Button {
-                        showForgotPassword = true
-                    } label: {
-                        Text("Forgot password?")
-                            .font(.footnote)
-                            .foregroundColor(.white.opacity(0.8))
-                    }
-                    .sheet(isPresented: $showForgotPassword) {
-                        ForgotPasswordView(email: $email)
-                            .environmentObject(supabaseManager)
-                    }
-                    
-                    // Primary Action Button for Sign Up
-                    Button(action: {
-                        Task { await handleSignUp() }
-                    }) {
-                        if isProcessing {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                        } else {
-                            Text("Create account")
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                                .frame(height: 25)
-                        }
-                    }
-                    .buttonStyle(AuthButtonStyle())
-                    .padding(.horizontal)
-                    
-                    // Display authentication messages
-                    if let authMessage = authMessage {
-                        Text(authMessage)
-                            .foregroundColor(authMessage.contains("failed") ? .red : .green)
-                            .font(.caption)
-                            .padding(.top, 4)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                    
-                    // Divider
-                    HStack {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 1)
-                            .padding(.horizontal)
-                        Text("or")
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                        Rectangle()
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 1)
-                            .padding(.horizontal)
-                    }
-                    .padding(.vertical, 10)
-                    
-                    // Alternative Sign-Up Methods
-                    VStack(spacing: 12) {
-                        GoogleSignInButton(title: "Sign up with Google") {
-                            Task {
-                                do {
-                                    try await GoogleSignInManager.shared.signIn()
-                                } catch {
-                                    print("Google Sign In error: \(error)")
-                                    authMessage = "Google Sign In failed: \(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .frame(height: 45)
-                        .padding(.horizontal)
-                        
-                        SignInWithAppleButton { request in
-                            request.requestedScopes = [.email, .fullName]
-                        } onCompletion: { result in
-                            Task {
-                                do {
-                                    guard let credential = try result.get().credential as? ASAuthorizationAppleIDCredential,
-                                          let idTokenData = credential.identityToken,
-                                          let idToken = String(data: idTokenData, encoding: .utf8) else { return }
-                                    
-                                    try await supabaseManager.client.auth.signInWithIdToken(
-                                        credentials: .init(provider: .apple, idToken: idToken)
-                                    )
-                                    print("Apple Sign In succeeded")
-                                } catch {
-                                    print("Apple Sign In error: \(error)")
-                                    authMessage = "Apple Sign In failed: \(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .signInWithAppleButtonStyle(.white)
-                        .frame(height: 45)
-                        .padding(.horizontal)
-                    }
-                    
-                    Spacer()
-                    
-                    // Footer Legal Disclaimer
-                    Text("By signing up, you agree to our terms of use, and privacy policy.")
-                        .font(.footnote)
-                        .foregroundColor(.white.opacity(0.6))
-                        .padding(.horizontal, 50)
-                        .padding(.bottom, 20)
-                        .multilineTextAlignment(.center)
-                }
-            }
-            .navigationBarHidden(true)
-        }
-    }
-    
-    // MARK: - Handle Sign Up with Validations
-    func handleSignUp() async {
-        isProcessing = true
-        authMessage = nil
-
-        // Validate input
-        guard !email.isEmpty, !password.isEmpty else {
-            authMessage = "Please enter both email and password."
-            isProcessing = false
-            return
-        }
-        
-        guard email.isValidEmail else {
-            authMessage = "Please enter a valid email address."
-            isProcessing = false
-            return
-        }
-        
-        guard password.isStrongPassword else {
-            authMessage = "Password is too weak. Please choose a stronger password (minimum 6 characters)."
-            isProcessing = false
-            return
-        }
-        
-        do {
-            // Execute the RPC call to check for duplicate email
-            let duplicateResponse: PostgrestResponse<Bool> = try await supabaseManager.client
-                .rpc("check_duplicate_user", params: ["p_email": email])
-                .execute()
-            
-            // Use the returned Bool directly
-            let duplicateCheck = duplicateResponse.value
-            
-            if duplicateCheck {
-                authMessage = "An account with this email already exists."
-                isProcessing = false
-                return
-            }
-            
-            // Proceed with sign-up if no duplicate exists
-            let response = try await supabaseManager.client.auth.signUp(email: email, password: password)
-            
-            if response.session == nil {
-                print("Sign Up succeeded. Verify email.")
-                authMessage = "Sign up successful. Check your email for a verification link."
-            } else {
-                print("Sign Up returned a session.")
-            }
-        } catch {
-            authMessage = "Sign Up failed: \(error.localizedDescription)"
-            print("Sign Up error: \(error)")
-        }
-        
-        isProcessing = false
-    }
-}
-
-// MARK: - Forgot Password View
-struct ForgotPasswordView: View {
-    @Binding var email: String
-    @EnvironmentObject var supabaseManager: SupabaseManager
-    @Environment(\.dismiss) var dismiss
-    
-    @State private var isProcessing = false
-    @State private var statusMessage: String?
-    
-    var body: some View {
-        NavigationView {
-            VStack(spacing: 20) {
-                Text("Reset your password")
-                    .font(.title2)
-                    .padding(.top)
-                
-                TextField("Email", text: $email)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .padding()
-                    .background(Color(.systemGray6))
-                    .cornerRadius(8)
-                    .padding(.horizontal)
-                
-                if let statusMessage = statusMessage {
-                    Text(statusMessage)
-                        .foregroundColor(.red)
-                        .padding(.horizontal)
-                }
-                
-                Button {
-                    Task {
-                        isProcessing = true
-                        
-                        // Validate that the email field is not empty and is formatted correctly.
-                        guard !email.isEmpty else {
-                            statusMessage = "Please enter your email address."
-                            isProcessing = false
-                            return
-                        }
-                        guard email.isValidEmail else {
-                            statusMessage = "Please enter a valid email address."
-                            isProcessing = false
-                            return
-                        }
-                        
-                        do {
-                            // Call the RPC function to check if the email exists.
-                            let response: PostgrestResponse<Bool> = try await supabaseManager.client
-                                .rpc("check_duplicate_user", params: ["p_email": email])
-                                .execute()
-                            
-                            // Use the returned Bool directly
-                            let userExists = response.value
-                            
-                            // If no account is found, update the status and stop.
-                            if !userExists {
-                                statusMessage = "No account found with that email."
-                                isProcessing = false
-                                return
-                            }
-                            
-                            // Email exists, so proceed with sending the reset email.
-                            try await supabaseManager.resetPassword(for: email, redirectTo: "justnoise://reset-password")
-                            statusMessage = "A reset email has been sent. Check your inbox."
-                        } catch {
-                            statusMessage = "Failed to send reset email: \(error.localizedDescription)"
-                        }
-                        
-                        isProcessing = false
-                    }
-                } label: {
-                    if isProcessing {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    } else {
-                        Text("Send Reset Email")
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    }
-                }
-                .background(Color.blue)
-                .foregroundColor(.white)
-                .cornerRadius(8)
-                .padding(.horizontal)
-                
-                Spacer()
-            }
-            .navigationTitle("Forgot Password")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Preview Providers
-struct SignInView_Previews: PreviewProvider {
-    static var previews: some View {
-        SignInView()
-            .environmentObject(SupabaseManager.shared)
-    }
-}
-
-struct SignUpView_Previews: PreviewProvider {
-    static var previews: some View {
-        SignUpView()
-            .environmentObject(SupabaseManager.shared)
-    }
+#Preview("Returning user") {
+    SignInView()
+        .environmentObject(SupabaseManager.shared)
 }

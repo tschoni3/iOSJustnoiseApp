@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
@@ -44,7 +45,16 @@ required_contract_paths = (
     "product/api/signal/v1/fixtures/safety-hold.json",
     "product/api/signal/v1/fixtures/silence.json",
     "justnoiseradioTests/PortableZapRulesTests.swift",
-    "justnoiseradioTests/SignalBackendContractFixtureTests.swift",
+    "justnoiseradioTests/EchoClientTests.swift",
+    "justnoiseradioTests/SessionHistoryStoreTests.swift",
+    "justnoiseradio/Core/ContentView.swift",
+    "justnoiseradio/Features/History/DayDotGridView.swift",
+    "justnoiseradio/Features/History/DayDotView.swift",
+    "justnoiseradio/Features/History/SessionHistoryView.swift",
+    "justnoiseradio/Features/NFC/NFCViewModel.swift",
+    "justnoiseradio/Shared/PortableHistoryRules.swift",
+    "justnoiseradio/Shared/PortableScheduleRules.swift",
+    "justnoiseradio/Shared/DeviceActivityBridge.swift",
     "scripts/verify-product-contracts.sh",
     ".github/workflows/product-contracts.yml",
     ".github/workflows/ios-verification.yml",
@@ -133,6 +143,22 @@ expected_signal_files = {
     ),
 }
 
+# Echo is a separate, pre-release backend snapshot. Pin its complete manifest
+# until the first backend revision containing the new contract is published.
+echo_root = root / "product/api/echo"
+echo_manifest = echo_root / "provenance.json"
+if not echo_manifest.is_file() or hashlib.sha256(echo_manifest.read_bytes()).hexdigest() != (
+    "9cefe9a474297f81c6f44d3a3a6bad1e0d2cc1968d526605d15a82fb1716c8e4"
+):
+    fail("Echo v1 manifest differs from the verified backend snapshot")
+expected_echo_files = load_json(echo_manifest)["files"]
+actual_echo_files = {
+    path.relative_to(echo_root / "v1").as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+    for path in (echo_root / "v1").rglob("*") if path.is_file()
+}
+if actual_echo_files != expected_echo_files:
+    fail("Echo v1 OpenAPI document or fixtures differ from the pinned manifest")
+
 signal_provenance = require_mapping(load_json(signal_provenance_path), "Signal provenance")
 if signal_provenance.get("provenanceVersion") != 1:
     fail("Signal provenance.provenanceVersion must be 1")
@@ -220,6 +246,10 @@ required_colors = {
     "action.zap.stop.background",
     "action.zap.stop.label",
     "accent.noiseRewind",
+    "history.dot.empty",
+    "history.dot.light",
+    "history.dot.medium",
+    "history.dot.dense",
     "action.shield.background",
     "action.shield.label",
 }
@@ -253,6 +283,15 @@ if colors["accent.noiseRewind"] != "#DDFF00":
     fail("tokens.colors.accent.noiseRewind must preserve the characterized #DDFF00 accent")
 if decode_contract_color(colors["accent.noiseRewind"]) != (221, 255, 0, 255):
     fail("Noise Rewind RGBA decoding changed")
+expected_history_dot_colors = {
+    "history.dot.empty": "#EBEBEB",
+    "history.dot.light": "#C0C0C0",
+    "history.dot.medium": "#777777",
+    "history.dot.dense": "#191919",
+}
+for key, expected_color in expected_history_dot_colors.items():
+    if colors[key] != expected_color:
+        fail(f"tokens.colors.{key} must preserve the characterized iOS History density color")
 
 copy = require_mapping(load_json(copy_path), "copy")
 require_v1_version(copy, "copyVersion", "copy")
@@ -315,6 +354,23 @@ if colors["action.shield.background"] != "#FFFFFF":
 
 fixtures = require_mapping(load_json(fixture_path), "fixtures")
 require_v1_version(fixtures, "fixtureSetVersion", "fixtures")
+
+story = require_mapping(load_json(root / "product/behavior/onboarding.v1.json"), "onboarding")
+if story.get("schemaVersion") != 1 or story.get("months") != story["years"] * 12:
+    fail("onboarding must account for every month of the example")
+if story.get("initialMode") not in story.get("presets", []):
+    fail("onboarding requires an initial mode suggestion")
+refined = require_mapping(story.get("iosRefined"), "iosRefined")
+if refined.get("screens") != ["hook", "hours", "life", "reclaim", "ideas", "meet"]:
+    fail("Refined iOS onboarding must preserve the six story steps")
+if {entry["hours"] for entry in refined["examples"]} != {1, 5, 7, 16}:
+    fail("check the Refined daily estimate boundaries and worked examples")
+for entry in refined["examples"]:
+    hours = entry["hours"]
+    target = 30 if hours == 1 else ((hours + 1) // 2) * 60
+    if (entry["targetMinutes"] != target or entry["phoneMonths"] != hours * story["months"] // 24
+            or entry["recoveredMonths"] != ((hours * 60 - target) * story["months"] + 720) // 1440):
+        fail("Refined iOS estimates must use the same calendar months as the dots")
 
 selection_cases = require_list(
     fixtures.get("targetSelectionValidity"),
@@ -469,6 +525,40 @@ for index, case_value in enumerate(zap_cases):
 if seen_zap_ids != set(expected_zap_cases):
     fail("Zap-read fixtures are missing an authorization, duplicate, malformed, or canceled case")
 
+entry_mode_cases = require_list(
+    fixtures.get("zapEntryModeResolution"),
+    "fixtures.zapEntryModeResolution",
+)
+expected_entry_mode_cases = {
+    "active-stops-without-recent-mode": (True, False, False, "stopActiveSession"),
+    "idle-starts-valid-recent-mode": (False, True, True, "startRecentMode"),
+    "idle-without-recent-mode-fails": (False, False, False, "modeUnavailable"),
+    "idle-with-empty-recent-mode-fails": (False, True, False, "modeUnavailable"),
+}
+entry_mode_fields = (
+    "sessionActive",
+    "recentModeExists",
+    "recentModeSelectionValid",
+    "expectedAction",
+)
+seen_entry_mode_ids = set()
+for index, case_value in enumerate(entry_mode_cases):
+    case = require_mapping(case_value, f"fixtures.zapEntryModeResolution[{index}]")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id or case_id in seen_entry_mode_ids:
+        fail("Zap-entry mode fixture ids must be unique non-empty strings")
+    seen_entry_mode_ids.add(case_id)
+    if set(case) != {"id", *entry_mode_fields}:
+        fail(f"Zap-entry mode fixture {case_id} must use exactly the canonical fields")
+    for field in entry_mode_fields[:3]:
+        if not isinstance(case.get(field), bool):
+            fail(f"Zap-entry mode fixture {case_id}.{field} must be a boolean")
+    actual = tuple(case.get(field) for field in entry_mode_fields)
+    if actual != expected_entry_mode_cases.get(case_id):
+        fail(f"Zap-entry mode fixture {case_id} contradicts the recent-mode rule")
+if seen_entry_mode_ids != set(expected_entry_mode_cases):
+    fail("Zap-entry mode fixtures must cover active, valid recent, missing, and empty modes")
+
 session_cases = require_list(fixtures.get("sessionLifecycle"), "fixtures.sessionLifecycle")
 expected_session_cases = {
     "authorized-idle-start": ("idle", "accepted", True, "available", 0, "start", "active", "apply"),
@@ -512,8 +602,7 @@ for index, case_value in enumerate(session_cases):
 if seen_session_ids != set(expected_session_cases):
     fail("session-lifecycle fixtures are missing a required start, failure, stop, or no-change case")
 
-weekdays = require_mapping(fixtures.get("weekdayIdentifiers"), "fixtures.weekdayIdentifiers")
-required_weekdays = {
+reserved_weekdays = {
     "monday",
     "tuesday",
     "wednesday",
@@ -522,6 +611,236 @@ required_weekdays = {
     "saturday",
     "sunday",
 }
+schedule_cases = require_list(fixtures.get("scheduleEligibility"), "fixtures.scheduleEligibility")
+expected_schedule_cases = {
+    "eligible-one-time": (True, True, True, [], "oneTime", True, "eligible"),
+    "eligible-repeating": (
+        True,
+        True,
+        True,
+        ["monday", "wednesday"],
+        "repeating",
+        True,
+        "eligible",
+    ),
+    "disabled-repeating": (False, True, True, ["friday"], "repeating", False, "disabled"),
+    "unresolved-mode": (True, False, True, [], "oneTime", False, "modeUnavailable"),
+    "empty-target-selection": (
+        True,
+        True,
+        False,
+        ["sunday"],
+        "repeating",
+        False,
+        "targetSelectionEmpty",
+    ),
+}
+schedule_fields = (
+    "isEnabled",
+    "modeResolvable",
+    "targetSelectionValid",
+    "repeatWeekdays",
+    "expectedKind",
+    "expectedEligible",
+    "expectedReason",
+)
+seen_schedule_ids = set()
+for index, case_value in enumerate(schedule_cases):
+    case = require_mapping(case_value, f"fixtures.scheduleEligibility[{index}]")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id or case_id in seen_schedule_ids:
+        fail("schedule-eligibility fixture ids must be unique non-empty strings")
+    seen_schedule_ids.add(case_id)
+    expected = expected_schedule_cases.get(case_id)
+    if expected is None:
+        fail(f"unexpected schedule-eligibility fixture id: {case_id}")
+    if set(case) != {"id", *schedule_fields}:
+        fail(f"schedule-eligibility fixture {case_id} must use exactly the canonical fields")
+    for key in ("isEnabled", "modeResolvable", "targetSelectionValid", "expectedEligible"):
+        if not isinstance(case.get(key), bool):
+            fail(f"schedule-eligibility fixture {case_id}.{key} must be a boolean")
+    repeat_weekdays = case.get("repeatWeekdays")
+    if not isinstance(repeat_weekdays, list) or any(
+        not isinstance(value, str) or value not in reserved_weekdays for value in repeat_weekdays
+    ):
+        fail(f"schedule-eligibility fixture {case_id}.repeatWeekdays must use named weekdays")
+    if len(repeat_weekdays) != len(set(repeat_weekdays)):
+        fail(f"schedule-eligibility fixture {case_id}.repeatWeekdays must not contain duplicates")
+    actual = tuple(case.get(field) for field in schedule_fields)
+    if actual != expected:
+        fail(f"schedule-eligibility fixture {case_id} contradicts the portable safety rule")
+if seen_schedule_ids != set(expected_schedule_cases):
+    fail("schedule-eligibility fixtures are missing a required eligible or ineligible case")
+
+temporal = require_mapping(fixtures.get("scheduleTemporal"), "fixtures.scheduleTemporal")
+temporal_groups = {
+    "oneTimeResolutionCases": (9, {"id", "localDate", "hour", "minute", "zoneId", "now", "expectedInstant"}),
+    "nextOccurrenceCases": (16, {"id", "timing", "after", "zoneId", "lastResolvedLocalDate", "expectedInstant", "expectedKey"}),
+    "deliveryCases": (13, {"id", "currentRevisionEnabled", "alreadyHandled", "sessionRequested", "scheduledAtEpochMilliseconds", "nowEpochMilliseconds", "expected"}),
+}
+if set(temporal) != {"graceMilliseconds", "maximumEpochMilliseconds", *temporal_groups}:
+    fail("scheduleTemporal must use its versioned fields")
+if temporal["graceMilliseconds"] != 300000 or temporal["maximumEpochMilliseconds"] != 253402300799999:
+    fail("schedule temporal grace/range differs from the documented MVP rules")
+temporal_case_count = 0
+for group, (expected_count, fields) in temporal_groups.items():
+    cases = require_list(temporal.get(group), f"scheduleTemporal.{group}")
+    if len(cases) != expected_count:
+        fail(f"scheduleTemporal.{group} must retain its {expected_count} reviewed cases")
+    seen_ids = set()
+    for case in cases:
+        case = require_mapping(case, group)
+        if set(case) != fields or not isinstance(case.get("id"), str) or not case["id"] or case["id"] in seen_ids:
+            fail(f"{group} has unexpected fields or missing/duplicate fixture identity")
+        seen_ids.add(case["id"])
+        for field in ("now", "after", "expectedInstant"):
+            value = case.get(field)
+            if value is not None:
+                if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
+                    fail(f"{group}.{case['id']}.{field} must be an explicit UTC instant")
+                try:
+                    datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError:
+                    fail(f"invalid fixture instant: {value}")
+        if group == "deliveryCases":
+            if any(type(case[key]) is not bool for key in ("currentRevisionEnabled", "alreadyHandled", "sessionRequested")):
+                fail("schedule delivery gates must be booleans")
+            if any(type(case[key]) is not int for key in ("scheduledAtEpochMilliseconds", "nowEpochMilliseconds")):
+                fail("schedule delivery clocks must be integer milliseconds")
+            if case["expected"] not in {"ignoreStale", "ignoreDuplicate", "invalid", "tooEarly", "missed", "skipActive", "startCandidate"}:
+                fail("schedule delivery has an unknown expected result")
+        elif group == "nextOccurrenceCases":
+            timing = require_mapping(case["timing"], "schedule timing")
+            if set(timing) != {"oneTimeInstant", "repeatWeekdays", "hour", "minute"}:
+                fail("schedule timing must use the canonical fields")
+            if not isinstance(timing["repeatWeekdays"], list) or any(day not in reserved_weekdays for day in timing["repeatWeekdays"]):
+                fail("schedule timing must use named weekdays")
+            if (case["expectedInstant"] is None) != (case["expectedKey"] is None):
+                fail("next occurrence instant and identity must be present or absent together")
+        temporal_case_count += 1
+
+history = require_mapping(fixtures.get("historyPresentation"), "fixtures.historyPresentation")
+if set(history) != {
+    "densityThresholdSeconds",
+    "densityCases",
+    "durationLabelCases",
+    "summaryCases",
+}:
+    fail("fixtures.historyPresentation must contain only thresholds and the three canonical case groups")
+
+history_thresholds = require_mapping(
+    history.get("densityThresholdSeconds"),
+    "fixtures.historyPresentation.densityThresholdSeconds",
+)
+expected_history_thresholds = {"light": 900, "medium": 7200, "dense": 21600}
+if history_thresholds != expected_history_thresholds:
+    fail("History density thresholds must remain 15 minutes, 2 hours, and 6 hours")
+
+history_density_cases = require_list(
+    history.get("densityCases"),
+    "fixtures.historyPresentation.densityCases",
+)
+expected_history_density_cases = {
+    "zero-is-empty": (0, "empty"),
+    "before-light": (899, "empty"),
+    "at-light": (900, "light"),
+    "before-medium": (7199, "light"),
+    "at-medium": (7200, "medium"),
+    "before-dense": (21599, "medium"),
+    "at-dense": (21600, "dense"),
+    "above-dense": (43200, "dense"),
+}
+seen_history_density_ids = set()
+for index, case_value in enumerate(history_density_cases):
+    case = require_mapping(case_value, f"fixtures.historyPresentation.densityCases[{index}]")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id or case_id in seen_history_density_ids:
+        fail("History density fixture ids must be unique non-empty strings")
+    seen_history_density_ids.add(case_id)
+    if set(case) != {"id", "totalSeconds", "expectedDensity"}:
+        fail(f"History density fixture {case_id} must use exactly the canonical fields")
+    total_seconds = case.get("totalSeconds")
+    if isinstance(total_seconds, bool) or not isinstance(total_seconds, int) or total_seconds < 0:
+        fail(f"History density fixture {case_id}.totalSeconds must be a non-negative integer")
+    if (total_seconds, case.get("expectedDensity")) != expected_history_density_cases.get(case_id):
+        fail(f"History density fixture {case_id} contradicts the portable threshold rule")
+if seen_history_density_ids != set(expected_history_density_cases):
+    fail("History density fixtures must cover both sides of every threshold")
+
+history_duration_cases = require_list(
+    history.get("durationLabelCases"),
+    "fixtures.historyPresentation.durationLabelCases",
+)
+expected_history_duration_cases = {
+    "zero-summary": (0, "summary", "0m"),
+    "subminute-summary": (59, "summary", "0m"),
+    "subminute-day-detail": (59, "dayDetail", "<1m"),
+    "minute-boundary": (60, "dayDetail", "1m"),
+    "hour-only": (3600, "summary", "1h"),
+    "hour-and-minutes": (3900, "summary", "1h 5m"),
+    "multiple-hours-day-detail": (15180, "dayDetail", "4h 13m"),
+}
+seen_history_duration_ids = set()
+for index, case_value in enumerate(history_duration_cases):
+    case = require_mapping(case_value, f"fixtures.historyPresentation.durationLabelCases[{index}]")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id or case_id in seen_history_duration_ids:
+        fail("History duration-label fixture ids must be unique non-empty strings")
+    seen_history_duration_ids.add(case_id)
+    if set(case) != {"id", "totalSeconds", "style", "expectedLabel"}:
+        fail(f"History duration-label fixture {case_id} must use exactly the canonical fields")
+    total_seconds = case.get("totalSeconds")
+    if isinstance(total_seconds, bool) or not isinstance(total_seconds, int) or total_seconds < 0:
+        fail(f"History duration-label fixture {case_id}.totalSeconds must be a non-negative integer")
+    actual = (total_seconds, case.get("style"), case.get("expectedLabel"))
+    if actual != expected_history_duration_cases.get(case_id):
+        fail(f"History duration-label fixture {case_id} contradicts the portable formatting rule")
+if seen_history_duration_ids != set(expected_history_duration_cases):
+    fail("History duration-label fixtures are missing a required display boundary")
+
+history_summary_cases = require_list(
+    history.get("summaryCases"),
+    "fixtures.historyPresentation.summaryCases",
+)
+expected_history_summary_cases = {
+    "empty-history": ([], 0, 0, "0m"),
+    "aggregate-before-minute-truncation": ([30, 30], 2, 60, "1m"),
+    "mixed-hour-summary": ([900, 1800, 3600], 3, 6300, "1h 45m"),
+}
+seen_history_summary_ids = set()
+for index, case_value in enumerate(history_summary_cases):
+    case = require_mapping(case_value, f"fixtures.historyPresentation.summaryCases[{index}]")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id or case_id in seen_history_summary_ids:
+        fail("History summary fixture ids must be unique non-empty strings")
+    seen_history_summary_ids.add(case_id)
+    if set(case) != {
+        "id",
+        "durationSeconds",
+        "expectedZapCount",
+        "expectedTotalSeconds",
+        "expectedProtectedAttentionLabel",
+    }:
+        fail(f"History summary fixture {case_id} must use exactly the canonical fields")
+    duration_seconds = case.get("durationSeconds")
+    if not isinstance(duration_seconds, list) or any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in duration_seconds
+    ):
+        fail(f"History summary fixture {case_id}.durationSeconds must be non-negative integers")
+    actual = (
+        duration_seconds,
+        case.get("expectedZapCount"),
+        case.get("expectedTotalSeconds"),
+        case.get("expectedProtectedAttentionLabel"),
+    )
+    if actual != expected_history_summary_cases.get(case_id):
+        fail(f"History summary fixture {case_id} contradicts aggregate-before-format behavior")
+if seen_history_summary_ids != set(expected_history_summary_cases):
+    fail("History summary fixtures are missing empty, sub-minute aggregate, or hour cases")
+
+weekdays = require_mapping(fixtures.get("weekdayIdentifiers"), "fixtures.weekdayIdentifiers")
+required_weekdays = reserved_weekdays
 if set(weekdays) != required_weekdays:
     fail("fixtures.weekdayIdentifiers must contain exactly the seven named weekday identifiers")
 for identifier, label in weekdays.items():
@@ -538,6 +857,10 @@ for fragment in (
     "targetSelectionValidity",
     "accidentalStopGuard",
     "zapReadHandling",
+    "zapEntryModeResolution",
+    "scheduleEligibility",
+    "scheduleTemporal",
+    "historyPresentation",
 ):
     if fragment not in portable_rules_test_text:
         fail(f"portable iOS fixture tests are missing shared behavior marker: {fragment!r}")
@@ -574,6 +897,78 @@ required_document_fragments = {
         "local-only data inventory",
         "Force Stop",
     ),
+    "justnoiseradio/Shared/PortableHistoryRules.swift": (
+        "PortableHistoryRules",
+        "lightMinimumSeconds",
+        "formatDuration",
+        "summarize",
+    ),
+    "justnoiseradio/Features/NFC/NFCViewModel.swift": (
+        "PortableHistoryRules.density",
+        "dotLevel(totalSeconds:",
+    ),
+    "justnoiseradio/Features/History/SessionHistoryView.swift": (
+        "PortableHistoryRules.summarize",
+        "protectedAttentionLabel",
+    ),
+    "justnoiseradio/Features/History/DayDotGridView.swift": (
+        "PortableHistoryRules.formatDuration",
+        "style: .dayDetail",
+    ),
+    "justnoiseradio/Features/History/DayDotView.swift": (
+        "case .empty:  return Color(red: 235 / 255",
+        "case .light:  return Color(red: 192 / 255",
+        "case .medium: return Color(red: 119 / 255",
+        "case .dense:  return Color(red: 25 / 255",
+    ),
+    "justnoiseradio/Shared/PortableScheduleRules.swift": (
+        "PortableScheduleRules",
+        "PortableScheduleEligibilityDecision",
+        "modeUnavailable",
+        "targetSelectionEmpty",
+    ),
+    "justnoiseradio/Shared/PortableZapRules.swift": (
+        "enum ZapEntryModeAction",
+        "enum ZapEntryModeRules",
+        "startRecentMode",
+        "modeUnavailable",
+    ),
+    "justnoiseradioTests/PortableZapRulesTests.swift": (
+        "ZapEntryModeRulesTests",
+        "zapEntryModeResolution",
+        "expectedAction: ZapEntryModeAction",
+    ),
+    "justnoiseradio/Shared/DeviceActivityBridge.swift": (
+        "modeTargetValidity",
+        "PortableScheduleRules.evaluate",
+        ").isEligible",
+    ),
+    "justnoiseradio/Core/ContentView.swift": (
+        # November 4: iOS removes the basic tour; Android prototype retains it.
+        'private var tourPhase: TourPhase = .none',
+        'title: "Pick a Mode"',
+        'title: "Start Your Session"',
+    ),
+    "justnoiseradio/Features/Onboarding/OnboardingStory.swift": (
+        'struct OnboardingView: View',
+        'struct JNTimeDots: View',
+        'JNStoryIllustrations(index:',
+        'JNStoryZapArtwork(tint:',
+        'case .meet: "Set up my Zap"',
+    ),
+    "justnoiseradio/Features/Onboarding/OnboardingZapArtwork.swift": (
+        'HomeZapModel(angle:',
+    ),
+    "justnoiseradio/Features/Onboarding/OnboardingView.swift": (
+        'struct OnboardingVideoOverlay: View',
+        'forResource: "JN_onboarding_intro"',
+        'struct FirstModeSetupView: View',
+        'nfcViewModel.selectedMode = mode',
+    ),
+    "justnoiseradio/Features/Onboarding/NFCActivationView.swift": (
+        '.fullScreenCover(isPresented: $showIntroduction',
+        'guard scanAfterIntroduction else { return }',
+    ),
 }
 for relative, fragments in required_document_fragments.items():
     document_text = (root / relative).read_text(encoding="utf-8")
@@ -587,7 +982,16 @@ for required_path_filter in (
     '"docs/**"',
     '"product/**"',
     '"justnoiseradioTests/PortableZapRulesTests.swift"',
-    '"justnoiseradioTests/SignalBackendContractFixtureTests.swift"',
+    '"justnoiseradioTests/EchoClientTests.swift"',
+    '"justnoiseradioTests/SessionHistoryStoreTests.swift"',
+    '"justnoiseradio/Core/ContentView.swift"',
+    '"justnoiseradio/Features/History/DayDotGridView.swift"',
+    '"justnoiseradio/Features/History/DayDotView.swift"',
+    '"justnoiseradio/Features/History/SessionHistoryView.swift"',
+    '"justnoiseradio/Features/NFC/NFCViewModel.swift"',
+    '"justnoiseradio/Shared/PortableHistoryRules.swift"',
+    '"justnoiseradio/Shared/PortableScheduleRules.swift"',
+    '"justnoiseradio/Shared/DeviceActivityBridge.swift"',
     '"scripts/verify-product-contracts.sh"',
     '".github/workflows/product-contracts.yml"',
     '".github/workflows/ios-verification.yml"',
@@ -608,7 +1012,16 @@ contract_scopes = [
     "docs",
     "product",
     "justnoiseradioTests/PortableZapRulesTests.swift",
-    "justnoiseradioTests/SignalBackendContractFixtureTests.swift",
+    "justnoiseradioTests/EchoClientTests.swift",
+    "justnoiseradioTests/SessionHistoryStoreTests.swift",
+    "justnoiseradio/Core/ContentView.swift",
+    "justnoiseradio/Features/History/DayDotGridView.swift",
+    "justnoiseradio/Features/History/DayDotView.swift",
+    "justnoiseradio/Features/History/SessionHistoryView.swift",
+    "justnoiseradio/Features/NFC/NFCViewModel.swift",
+    "justnoiseradio/Shared/PortableHistoryRules.swift",
+    "justnoiseradio/Shared/PortableScheduleRules.swift",
+    "justnoiseradio/Shared/DeviceActivityBridge.swift",
     "scripts/verify-product-contracts.sh",
     ".github/workflows/product-contracts.yml",
     ".github/workflows/ios-verification.yml",
@@ -631,6 +1044,23 @@ for relative in filter(None, tracked):
     if path.is_file():
         contract_files.append(path)
 
+ios_trust = json.loads((root / "justnoiseradio/Features/NFC/ZapTrust.json").read_text(encoding="utf-8"))
+if set(ios_trust) != {"verificationKey", "contentKey"}:
+    fail("ZapTrust.json must contain only the public verificationKey and contentKey")
+registered_zap = json.loads((root / "product/behavior/registered-zap.v1.json").read_text(encoding="utf-8"))
+if registered_zap.get("schemaVersion") != 1:
+    fail("registered-zap.v1.json must use schemaVersion 1")
+for trust_name, trust in (("testTrust", registered_zap["testTrust"]),
+                          ("issuerScriptVector", registered_zap["issuerScriptVector"]["trust"])):
+    if trust == ios_trust or trust["verificationKey"] == ios_trust["verificationKey"]:
+        fail(f"registered-zap.v1.json {trust_name} must be a disposable test issuer, not production trust")
+registered_ids = [case["id"] for case in registered_zap["cases"]]
+if len(registered_ids) != len(set(registered_ids)):
+    fail("registered-zap.v1.json case identifiers must be unique")
+for required_case in ("valid-utf8", "wrong-uid", "tampered-signature", "utf16-le-bom", "utf16-be-default", "legacy-plus-jnz1"):
+    if required_case not in registered_ids:
+        fail(f"registered-zap.v1.json is missing case {required_case}")
+
 stale_references = ("Features" + "  /", "Justnoise" + "Widget/")
 for path in contract_files:
     if path.suffix not in {".md", ".json", ".sh", ".yml", ".yaml"} and path.name != "AGENTS.md":
@@ -642,7 +1072,7 @@ for path in contract_files:
 
 print(
     f"Verified {len(colors)} semantic colors, {len(strings)} English copy entries, "
-    f"and {len(selection_cases) + len(guard_cases) + len(shield_cases) + len(zap_cases) + len(session_cases)} portable behavior cases."
+    f"and {len(selection_cases) + len(guard_cases) + len(shield_cases) + len(zap_cases) + len(entry_mode_cases) + len(session_cases) + len(schedule_cases) + temporal_case_count + len(history_density_cases) + len(history_duration_cases) + len(history_summary_cases)} portable behavior cases."
 )
 print("Product contracts passed.")
 PY

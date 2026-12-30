@@ -56,6 +56,7 @@ struct AccountDeletionMarkerFileSystem {
 
 struct AccountDeletionRetryMarkerStore {
     static let markerFileName = "pending-local-account-deletion-cleanup-v1"
+    private static let unscopedMarker = Data("justnoise-account-deletion-cleanup-v1\n".utf8)
 
     let markerURL: URL
     private let fileSystem: AccountDeletionMarkerFileSystem
@@ -76,12 +77,17 @@ struct AccountDeletionRetryMarkerStore {
         fileSystem.fileExists(markerURL.path)
     }
 
-    func create() throws {
+    func create(accountID: UUID? = nil) throws {
         try fileSystem.createDirectory(markerURL.deletingLastPathComponent())
-        try fileSystem.writeAtomically(
-            Data("justnoise-account-deletion-cleanup-v1\n".utf8),
-            markerURL
-        )
+        let payload = try accountID.map { try JSONEncoder().encode($0) } ?? Self.unscopedMarker
+        try fileSystem.writeAtomically(payload, markerURL)
+    }
+
+    func accountID() throws -> UUID? {
+        let data = try Data(contentsOf: markerURL)
+        // A pre-Echo cleanup has no associated Echo data. Never guess its owner.
+        if data == Self.unscopedMarker { return nil }
+        return try JSONDecoder().decode(UUID.self, from: data)
     }
 
     func remove() throws {
@@ -99,18 +105,25 @@ struct LocalAccountDataCleaner {
     /// A redundant recovery gate used only when the atomic file marker cannot be written,
     /// or when cleanup remains incomplete. The Application Support file is authoritative.
     static let cleanupFallbackDefaultsKey = "jn_pending_local_account_deletion_cleanup_fallback_v1"
+    private static let fallbackOwnerKey = "jn_pending_local_account_deletion_owner_v1"
+
+    // Older installs may still have recordings. Only confirmed account deletion
+    // removes these directories and the retired features' preferences below.
+    private static let legacyClipsDirectoryName = "CaptureClips"
+    private static let legacyDraftsDirectoryName = "CaptureDrafts"
 
     static let accountOwnedStandardDefaultsKeys: Set<String> = [
         "isSignedIn",
         "userName",
-        "userLanguage",
-        "showPostSessionJournalPrompt",
         "modes",
         "modeNames",
         "selectedModeID",
         "selectedModeName",
         SharedKeys.legacySchedulesKey,
         "sessionHistory",
+        // Legacy preferences and data
+        "userLanguage",
+        "showPostSessionJournalPrompt",
         "transcriptionHistory",
         "jn_journal_history_v1",
         "jn_last_noise_rewind_seen_week_start",
@@ -166,12 +179,12 @@ struct LocalAccountDataCleaner {
         self.temporaryDirectory = resolvedTemporaryDirectory
         self.captureClipsDirectory = captureClipsDirectory
             ?? resolvedDocumentsDirectory.appendingPathComponent(
-                CaptureAudioFileStore.clipsDirectoryName,
+                Self.legacyClipsDirectoryName,
                 isDirectory: true
             )
         self.captureDraftsDirectory = captureDraftsDirectory
             ?? resolvedTemporaryDirectory.appendingPathComponent(
-                CaptureAudioFileStore.draftDirectoryName,
+                Self.legacyDraftsDirectoryName,
                 isDirectory: true
             )
     }
@@ -179,6 +192,7 @@ struct LocalAccountDataCleaner {
     var hasPendingCleanup: Bool {
         hasDurableCleanupMarker
             || standardDefaults.bool(forKey: Self.cleanupFallbackDefaultsKey)
+            || standardDefaults.object(forKey: Self.fallbackOwnerKey) != nil
     }
 
     var hasDurableCleanupMarker: Bool {
@@ -189,24 +203,50 @@ struct LocalAccountDataCleaner {
         retryMarkerStore.markerURL
     }
 
-    func markCleanupPending() throws {
-        try retryMarkerStore.create()
+    func markCleanupPending(accountID: UUID? = nil) throws {
+        try retryMarkerStore.create(accountID: accountID)
     }
 
-    func markFallbackCleanupPending() {
+    func markFallbackCleanupPending(accountID: UUID? = nil) {
+        if let accountID {
+            standardDefaults.set(accountID.uuidString, forKey: Self.fallbackOwnerKey)
+        }
         standardDefaults.set(true, forKey: Self.cleanupFallbackDefaultsKey)
+    }
+
+    private func pendingAccountID() throws -> UUID? {
+        if hasDurableCleanupMarker { return try retryMarkerStore.accountID() }
+        guard let stored = standardDefaults.object(forKey: Self.fallbackOwnerKey) else { return nil }
+        guard let value = stored as? String, let id = UUID(uuidString: value) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return id
     }
 
     func clearCleanupMarker() throws {
         // Remove the authoritative marker first. If that fails, retain the fallback
         // so launch remains fail-closed and another retry can finish the operation.
         try retryMarkerStore.remove()
+        standardDefaults.removeObject(forKey: Self.fallbackOwnerKey)
         standardDefaults.removeObject(forKey: Self.cleanupFallbackDefaultsKey)
     }
 
     /// Idempotently removes all known account-owned local data while retaining the retry marker.
     func purgePersistedAccountData() throws {
         try validateFileBoundaries()
+
+        if let accountID = try pendingAccountID() {
+            SessionHistoryStore(defaults: standardDefaults, owner: accountID).removeAll()
+            let support = cleanupMarkerURL.deletingLastPathComponent()
+            try EchoDrawStore(owner: accountID, support: support)
+                .removeAll(removeItem: fileSystem.removeItem)
+            try EchoReplyStore(accountID: accountID, applicationSupportDirectory: support)
+                .removeAll(removeItem: fileSystem.removeItem)
+            try EchoGemStore(accountID: accountID, applicationSupportDirectory: support)
+                .removeAll(removeItem: fileSystem.removeItem)
+            try EchoNameStore(accountID: accountID, applicationSupportDirectory: support)
+                .removeAll(removeItem: fileSystem.removeItem)
+        }
 
         for key in Self.accountOwnedStandardDefaultsKeys {
             standardDefaults.removeObject(forKey: key)
@@ -222,12 +262,12 @@ struct LocalAccountDataCleaner {
     private func validateFileBoundaries() throws {
         try requireImmediateChild(
             captureClipsDirectory,
-            named: CaptureAudioFileStore.clipsDirectoryName,
+            named: Self.legacyClipsDirectoryName,
             of: documentsDirectory
         )
         try requireImmediateChild(
             captureDraftsDirectory,
-            named: CaptureAudioFileStore.draftDirectoryName,
+            named: Self.legacyDraftsDirectoryName,
             of: temporaryDirectory
         )
     }
@@ -239,10 +279,16 @@ struct LocalAccountDataCleaner {
     ) throws {
         let resolvedParent = parent.resolvingSymlinksInPath().standardizedFileURL
         let resolvedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL
-
-        guard resolvedCandidate != resolvedParent,
+        // A missing legacy directory may keep the /private/var alias on iOS,
+        // even though its existing parent resolves to /var. Resolve the parent
+        // separately and check both the configured and resolved locations.
+        func isExpectedParent(of url: URL) -> Bool {
+            url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == resolvedParent.path
+        }
+        guard candidate.lastPathComponent == expectedName, isExpectedParent(of: candidate),
+              resolvedCandidate.path != resolvedParent.path,
               resolvedCandidate.lastPathComponent == expectedName,
-              resolvedCandidate.deletingLastPathComponent() == resolvedParent else {
+              isExpectedParent(of: resolvedCandidate) else {
             throw LocalAccountDataCleanupError.unsafePath(candidate)
         }
     }

@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "reference": "Shuffle with Echo on iOS",
+  "platforms": [
+    "iOS"
+  ],
+  "enabledByDefault": true,
+  "deck": {
+    "flag": "JUSTNOISE_ECHO",
+    "available": "The deck is the only Echo screen in Debug and Release when Echo is enabled.",
+    "entry": "During an active Zap, a signed-in user with Screen Time access can rub the Zap left and right to flip it in 3D like the idle mode carousel without changing modes. Faster rubbing brightens the glow and strengthens vibration. Slowing down softens both. Pausing lets the glow fade. Sustained rubbing builds enough energy to open the deck, while gentle strokes alone cannot open it. Vibration stops on release. Faster swipes let the disc coast longer in the last direction. It gradually slows to an upright stop. Grabbing it resumes at the visible angle. Coasting and dragging beyond the rim add no unlock progress. Taps and long presses keep their usual actions. Waiting or returning to the app never reveals Echo automatically.",
+    "shuffle": "Shuffle automatically on entry and on demand. A tap, pull or Draw reveals one of the remaining 20 events. Shuffling alone never consumes an event.",
+    "repeat": "Persist only the remaining event IDs, last event ID and active draw position per local account. After 20 draws, start a new round without repeating the last event immediately.",
+    "options": "One optional redraw per Zap. A discarded card cannot be recovered. Saving removes the card and returns to Zap. The second save completes the round. A completed round stays retired for that Zap, even after restarting the app.",
+    "play": "Only Play along submissions with permission may use Echo v1. One public premise and one submitted pick. No sketch, saved Gem or prior card. Local alternatives when offline.",
+    "voice": "On-device dictation, automatic English/German, no setup. Stop and review before submission.",
+    "keeps": "Save only by explicit action, preserving the visible event, response, ending, reaction, side and sketch. Older Gems remain readable.",
+    "examples": [
+      {
+        "art": "Orbit",
+        "title": "Night Shift",
+        "front": "The moon just quit. Who’s taking the night shift?",
+        "back": "You pick. I’ll write the ending.",
+        "type": "play",
+        "wash": "#d3ece5"
+      },
+      {
+        "art": "Frame",
+        "title": "Sky Doodle",
+        "front": "Something’s missing from this sky. Draw it in.",
+        "back": "That sky’s yours now.",
+        "type": "draw",
+        "wash": "#f9e3be"
+      },
+      {
+        "art": "Fork",
+        "title": "First Hello",
+        "front": "Next time you pass someone you know, say hi first.",
+        "back": "A tiny two-finger wave counts.",
+        "type": "social",
+        "wash": "#f9dbcc"
+      },
+      {
+        "art": "Letter",
+        "title": "Out Loud",
+        "front": "That nice thing you almost said to someone? Tell them next time.",
+        "back": "The more specific, the better. Even if it’s about their socks.",
+        "type": "social",
+        "wash": "#e7def5"
+      },
+      {
+        "art": "Garden",
+        "title": "Color Hunt",
+        "front": "Look around. Can you spot three green things?",
+        "back": "Now close your eyes. Can you name all three?",
+        "type": "pause",
+        "wash": "#dfebd5"
+      },
+      {
+        "art": "Kite",
+        "title": "A Little Air",
+        "front": "Let your shoulders drop as you breathe out.",
+        "back": "Your ears and shoulders could use some time apart.",
+        "type": "pause",
+        "wash": "#dceaf8"
+      },
+      {
+        "art": "Fridge",
+        "title": "Cold Call",
+        "front": "Your fridge left a voicemail. What did it say?",
+        "back": "“Can we talk about that jar from 2019?”",
+        "type": "pause",
+        "wash": "#d3ece5"
+      },
+      {
+        "art": "Frame",
+        "title": "One Line",
+        "front": "Draw a flying dragon without lifting your finger.",
+        "back": "Cleared for takeoff. Mind the laundry.",
+        "type": "draw",
+        "wash": "#f9e3be"
+      },
+      {
+        "art": "Letter",
+        "title": "Small Thanks",
+        "front": "Thank someone for a little thing they do all the time.",
+        "back": "“You always save me the corner piece.”",
+        "type": "social",
+        "wash": "#e7def5"
+      },
+      {
+        "art": "Garden",
+        "title": "Sound Check",
+        "front": "Listen for three sounds, from near to far.",
+        "back": "Which one had you tuned out until now?",
+        "type": "pause",
+        "wash": "#dfebd5"
+      },
+      {
+        "art": "Disco",
+        "title": "Shoe Tunes",
+        "front": "Your shoes get a theme song. What’s the title?",
+        "back": "You name it. I’ll cue the band.",
+        "type": "play",
+        "wash": "#e7def5"
+      },
+      {
+        "art": "Fork",
+        "title": "The Scenic Route",
+        "front": "Take a different way back today.",
+        "back": "Even the other side of the street counts.",
+        "type": "pause",
+        "wash": "#f9dbcc"
+      },
+      {
+        "art": "Frame",
+        "title": "Tiny Museum",
+        "front": "Give the nearest object a museum label.",
+        "back": "“Unclaimed mug. Artist unknown. Circa Monday.”",
+        "type": "pause",
+        "wash": "#f9e3be"
+      },
+      {
+        "art": "Letter",
+        "title": "Local Lingo",
+        "front": "Ask a friend for a word only their family uses.",
+        "back": "Try guessing what it means before they tell you.",
+        "type": "social",
+        "wash": "#e7def5"
+      },
+      {
+        "art": "Firefly",
+        "title": "Open Late",
+        "front": "A firefly opens a tiny shop. What does it sell?",
+        "back": "You stock the shelf. I’ll open the doors.",
+        "type": "play",
+        "wash": "#d3ece5"
+      },
+      {
+        "art": "Kite",
+        "title": "Undercover",
+        "front": "Glance over your shoulder like a spy in a movie.",
+        "back": "It’s just the kettle. Act natural.",
+        "type": "pause",
+        "wash": "#dceaf8"
+      },
+      {
+        "art": "Orbit",
+        "title": "Three Words",
+        "front": "Make a tiny poem with rain, socks and Jupiter.",
+        "back": "“Rain again. My socks have moved to Jupiter.”",
+        "type": "pause",
+        "wash": "#d3ece5"
+      },
+      {
+        "art": "Frame",
+        "title": "Cloud Walker",
+        "front": "Draw a cloud taking its pet for a walk.",
+        "back": "That’s the whole weather forecast for today.",
+        "type": "draw",
+        "wash": "#f9e3be"
+      },
+      {
+        "art": "Fork",
+        "title": "Secret Signal",
+        "front": "Invent a secret handshake with a friend.",
+        "back": "The bit where you both mess up stays in.",
+        "type": "social",
+        "wash": "#f9dbcc"
+      },
+      {
+        "art": "NightCat",
+        "title": "Cat for Mayor",
+        "front": "A cat is running for mayor. What’s the slogan?",
+        "back": "You write the sign. I’ll count the votes.",
+        "type": "play",
+        "wash": "#dceaf8"
+      }
+    ]
+  },
+  "identity": [
+    "authenticatedAccountID",
+    "confirmedZapStart"
+  ],
+  "preserveInMemory": [
+    "backToZap",
+    "openGems",
+    "failedStop",
+    "sameSessionForeground"
+  ],
+  "discard": [
+    "confirmedStop",
+    "replacement",
+    "accountChange",
+    "deletion",
+    "processExit"
+  ],
+  "displayName": {
+    "default": "Echo",
+    "optional": true,
+    "maximum": 20,
+    "scope": "local per account, excluded from AI, removed on account deletion"
+  },
+  "entry": {
+    "zap": "During an active Zap, a signed-in user with Screen Time access can rub the Zap left and right to flip it in 3D like the idle mode carousel without changing modes. Faster rubbing brightens the glow and strengthens vibration. Slowing down softens both. Pausing lets the glow fade. Sustained rubbing builds enough energy to open the deck, while gentle strokes alone cannot open it. Vibration stops on release. Faster swipes let the disc coast longer in the last direction. It gradually slows to an upright stop. Grabbing it resumes at the visible angle. Coasting and dragging beyond the rim add no unlock progress. Taps and long presses keep their usual actions. Waiting or returning to the app never reveals Echo automatically.",
+    "open": "Rubbing the Zap or using the Discover Echo accessibility action opens Shuffle with Echo. Reopening during the same Zap resumes an unfinished round.",
+    "billing": "No subscription required."
+  },
+  "provider": {
+    "default": "local",
+    "optIn": "openai-via-justnoise",
+    "disclosure": "Explain optional AI endings, what is shared, retention and revocation.",
+    "scope": "Remember the choice per account on this iPhone until changed or deleted.",
+    "privateNotes": "A parked draft requires separate approval.",
+    "eligible": [
+      "public card premise",
+      "submitted idea",
+      "language instruction"
+    ],
+    "never": [
+      "unsent draft",
+      "saved collection",
+      "audio",
+      "pixels",
+      "sketch strokes",
+      "earlier Zaps",
+      "local-only messages"
+    ],
+    "historyLimit": 0,
+    "contextUTF16Limit": 14000,
+    "wireByteLimit": 49152,
+    "offlineFallback": "local",
+    "refusal": "no generation or automatic retry",
+    "support": "local safety response and clear eligible context"
+  },
+  "maxMessageLength": 64,
+  "durable": {
+    "scope": "account on this device",
+    "trigger": "keep",
+    "fields": [
+      "schemaVersion",
+      "accountID",
+      "id",
+      "savedAt",
+      "index",
+      "language",
+      "title",
+      "insight",
+      "question",
+      "optional sketch with ink and normalized points",
+      "optional event details, ending, reaction and card side"
+    ],
+    "migration": "Read v1 and v2 Gems alongside v3 event cards. Preserve old sketches."
+  },
+  "copy": {
+    "invitation": "Discover Echo",
+    "draw": "Draw a card",
+    "keep": "Save as Gem",
+    "collection": "Gems",
+    "offline": "Play offline"
+  },
+  "palette": {
+    "paper": "#FFFFFF",
+    "ink": "#000000",
+    "action": "systemYellow at 90% opacity",
+    "muted": "#626262",
+    "line": "#DADADA",
+    "lime": "#DDFF00",
+    "orange": "#FA7548",
+    "userBubble": "#F3F3F3",
+    "dark": {
+      "paper": "#151515",
+      "surface": "#222222",
+      "ink": "#FFFFFF",
+      "muted": "#BDBDBD",
+      "line": "#444444",
+      "userBubble": "#303030"
+    },
+    "cards": [
+      "#F5DECA",
+      "#DCE6F6",
+      "#E1ECD9",
+      "#FBEBC1",
+      "#EEE3F3",
+      "#D8ECE6"
+    ],
+    "inkBlue": "#476EA2"
+  }
+}

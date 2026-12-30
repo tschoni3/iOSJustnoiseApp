@@ -2,6 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Technology-Bold.ttf</string>
+		<string>Doto.ttf</string>
+	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.stilltschoni.justnoise.refresh</string>
@@ -35,11 +40,21 @@
 	</array>
 	<key>GIDClientID</key>
 	<string>60378924357-at4eeqslt180ca999e97i9tt785qt4rb.apps.googleusercontent.com</string>
+	<!-- The app target preprocesses these permission keys only for the Echo pilot.
+#ifdef ECHO_ENABLED
+	-->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Echo uses the microphone only when you choose to dictate a message.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Echo transcribes speech on this device so you can review it before sending.</string>
+	<!--
+#endif
+	-->
 	<key>NSNFCUsageDescription</key>
 	<string>JustNoise uses NFC so you can scan your Zap tag with your iPhone to start or stop a focus session — for example, tap your phone to the tag to begin, and scan again to end and save your session.</string>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>remote-notification</string>
+		<string>audio</string>
 		<string>processing</string>
 		<string>fetch</string>
 	</array>
