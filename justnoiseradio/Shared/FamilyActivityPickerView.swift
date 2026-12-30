@@ -2,27 +2,33 @@ import SwiftUI
 import FamilyControls
 
 struct FamilyActivityPickerView: View {
-    @Binding var isPresented: Bool
-    @Binding var mode: Mode
-    @EnvironmentObject var nfcViewModel: NFCViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Mode
+    private let save: (Mode) -> Void
+
+    init(mode: Mode, save: @escaping (Mode) -> Void) {
+        _draft = State(initialValue: mode)
+        self.save = save
+    }
 
     var body: some View {
         NavigationView {
-            FamilyActivityPicker(selection: $mode.selectedApps)
+            FamilyActivityPicker(selection: $draft.selectedApps)
                 .navigationTitle("Select to Block")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Cancel") {
-                            isPresented = false
+                        Button("Cancel", systemImage: "xmark") {
+                            dismiss()
                         }
+                        .labelStyle(.iconOnly)
                     }
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Save") {
-                            // Save updated mode to ViewModel
-                            nfcViewModel.updateMode(mode)
-                            isPresented = false
+                        Button("Save", systemImage: "checkmark") {
+                            save(draft)
+                            dismiss()
                         }
+                        .labelStyle(.iconOnly)
                         .disabled(isSelectionEmpty)
                     }
                 }
@@ -30,6 +36,6 @@ struct FamilyActivityPickerView: View {
     }
 
     private var isSelectionEmpty: Bool {
-        !mode.selectedApps.hasBlockingTargets
+        !draft.selectedApps.hasBlockingTargets
     }
 }

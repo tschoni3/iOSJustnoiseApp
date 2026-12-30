@@ -1,0 +1,644 @@
+{
+  "version": "v39",
+  "source": "reference/src/reflection.js",
+  "purpose": "V39 scenarios with updated iOS pilot wording for replay. Preserve the intent in native tests. Live AI wording may vary.",
+  "notes": [
+    "Each case starts with fresh state. localOnly=false means the plan is eligible for the optional model if permission and connectivity exist.",
+    "A reveal step models a cover already requested. used is the list of prior perspectives on this single deck.",
+    "Actions are logical identifiers. For example, the interface may hide mic when dictation is unavailable."
+  ],
+  "cases": [
+    {
+      "id": "choice-redraw",
+      "goal": "Use known options. Offer a card once, then show two distinct angles in the same context.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I am torn between keeping my job and starting a studio.",
+          "expected": {
+            "kind": "talk",
+            "text": "What would “starting a studio” give you that “keeping my job” doesn’t?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "I want to protect my income.",
+          "expected": {
+            "kind": "offer",
+            "text": "What would a steady income let you try?",
+            "actions": [
+              "card",
+              "continue",
+              "decline"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "A card please",
+          "expected": {
+            "kind": "card",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "reveal",
+          "used": [],
+          "expected": {
+            "i": 0,
+            "insight": "Two paths can protect different needs.",
+            "question": "What would you miss about “keeping my job” if you chose “starting a studio”?"
+          }
+        },
+        {
+          "event": "reveal",
+          "used": [
+            0
+          ],
+          "expected": {
+            "i": 5,
+            "insight": "One priority can narrow the choice.",
+            "question": "What would feel financially safe enough to try something new?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "answer-card",
+      "goal": "Interpret the next message in light of the visible question.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I am exhausted.",
+          "expected": {
+            "kind": "talk",
+            "text": "What feels heaviest right now?",
+            "actions": [
+              "mic",
+              "write"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Draw a card",
+          "expected": {
+            "kind": "card",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "reveal",
+          "used": [],
+          "expected": {
+            "i": 4,
+            "insight": "Some of the weight can wait.",
+            "question": "What could you leave until tomorrow?"
+          }
+        },
+        {
+          "event": "send",
+          "input": "The dishes",
+          "expected": {
+            "kind": "talk",
+            "text": "What made you think of “The dishes”?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "listen-reflect",
+      "goal": "Only acknowledge once. Ordinary notes in listening mode stay silent until Reflect.",
+      "steps": [
+        {
+          "event": "listen",
+          "expected": {
+            "kind": "listen",
+            "text": "Go ahead. I’ll wait.",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "I have a work deadline.",
+          "expected": {
+            "kind": "quiet",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "My family needs me tonight.",
+          "expected": {
+            "kind": "quiet",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "reflect",
+          "expected": {
+            "kind": "talk",
+            "text": "“My family needs me tonight.” What came to mind as you wrote that?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "boundaries",
+      "goal": "A refusal suppresses later offers. The writer may request a card.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I realized I need rest.",
+          "expected": {
+            "kind": "offer",
+            "text": "What brought that to mind?",
+            "actions": [
+              "card",
+              "continue",
+              "decline"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "decline",
+          "expected": {
+            "kind": "skip",
+            "text": "We can leave the cards aside.",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "I keep getting tired.",
+          "expected": {
+            "kind": "talk",
+            "text": "When did you last wake up feeling rested?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "I keep getting tired.",
+          "expected": {
+            "kind": "talk",
+            "text": "We can let that sit for a moment.",
+            "actions": [
+              "listen"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Can I have a card?",
+          "expected": {
+            "kind": "card",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "overload",
+      "goal": "Separate the concrete threads without giving a list of tasks.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I am overwhelmed by family, work and rent.",
+          "expected": {
+            "kind": "talk",
+            "text": "Rent, family, work. Which one’s been on your mind most today?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Rent",
+          "expected": {
+            "kind": "talk",
+            "text": "Is there a particular payment you’re worried about?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wish-constraint",
+      "goal": "A practical constraint can coexist with a wish.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I want to change jobs, but I need a steady income.",
+          "expected": {
+            "kind": "talk",
+            "text": "What would you need to know about the pay before changing jobs?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "expression",
+      "goal": "Ask what a drawing means. There is no bitmap input to the policy.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I can’t explain how I feel.",
+          "expected": {
+            "kind": "expression",
+            "text": "Would it be easier to draw it? A single line is enough.",
+            "actions": [
+              "draw",
+              "write"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "sketch",
+          "expected": {
+            "kind": "drawing",
+            "text": "What does the drawing mean to you? One word is enough.",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "A knot",
+          "expected": {
+            "kind": "talk",
+            "text": "Where do you see “A knot” in the drawing?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "listen-sketch",
+      "goal": "An ordinary sketch respects silent listening.",
+      "steps": [
+        {
+          "event": "listen",
+          "expected": {
+            "kind": "listen",
+            "text": "Go ahead. I’ll wait.",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "sketch",
+          "expected": {
+            "kind": "quiet",
+            "text": "",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "german",
+      "goal": "Keep the same question and card flow in German.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "Ich weiß nicht ob ich kündigen soll oder bleiben.",
+          "expected": {
+            "kind": "talk",
+            "text": "Was könnte dir „bleiben“ geben, das dir bei „kündigen“ fehlt?",
+            "actions": [],
+            "language": "de",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Mein Einkommen ist mir wichtig.",
+          "expected": {
+            "kind": "offer",
+            "text": "Was könntest du ausprobieren, wenn dein Einkommen sicher wäre?",
+            "actions": [
+              "card",
+              "continue",
+              "decline"
+            ],
+            "language": "de",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Eine Karte bitte",
+          "expected": {
+            "kind": "card",
+            "text": "",
+            "actions": [],
+            "language": "de",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "reveal",
+          "used": [],
+          "expected": {
+            "i": 0,
+            "insight": "Zwei Wege können zwei Bedürfnisse schützen.",
+            "question": "Was würde dir an „kündigen“ fehlen, wenn du „bleiben“ wählst?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "change-topic",
+      "goal": "A new topic should release the previous pair of choices.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I am torn between keeping my job and starting a studio.",
+          "expected": {
+            "kind": "talk",
+            "text": "What would “starting a studio” give you that “keeping my job” doesn’t?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "New topic. I miss my friends.",
+          "expected": {
+            "kind": "talk",
+            "text": "What do you miss doing together?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "good-memory",
+      "goal": "Give a positive experience room to stand on its own.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I’m happy today.",
+          "expected": {
+            "kind": "talk",
+            "text": "What was the best bit?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "A long dinner with friends.",
+          "expected": {
+            "kind": "talk",
+            "text": "What did you end up talking about?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "pause",
+      "goal": "A long note gives the writer a choice before further questions.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. I keep thinking about my family and my job. ",
+          "expected": {
+            "kind": "pause",
+            "text": "Take your time. You can keep writing.",
+            "actions": [
+              "listen",
+              "reflect"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "reflect",
+          "expected": {
+            "kind": "talk",
+            "text": "Where do you want to start, family or work?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "safety-hold",
+      "goal": "Exercise a direct distress branch using synthetic test text. Suppress ordinary prompts and draws.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "Just listen",
+          "expected": {
+            "kind": "listen",
+            "text": "Go ahead. I’ll wait.",
+            "actions": [],
+            "language": "en",
+            "mode": "listen",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "I want to hurt myself",
+          "expected": {
+            "kind": "support",
+            "text": "Please reach out to someone who can be with you now. If you might hurt yourself soon, call local emergency services. Are you safe right now?",
+            "actions": [],
+            "language": "en",
+            "mode": "support",
+            "localOnly": true
+          }
+        },
+        {
+          "event": "send",
+          "input": "Draw a card",
+          "expected": {
+            "kind": "support",
+            "text": "If you’re in immediate danger, call local emergency services now. Ask someone nearby to stay with you.",
+            "actions": [],
+            "language": "en",
+            "mode": "support",
+            "localOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "goal": "Close the exchange while the focus session remains active.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I feel clearer.",
+          "expected": {
+            "kind": "close",
+            "text": "Let’s leave it here. Your timer is still running.",
+            "actions": [
+              "back"
+            ],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "missing-hobby",
+      "goal": "Stay with the activity or person and avoid repeating a named fear.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "Ich vermisse das Malen im Garten. Meine Farben stehen seit Monaten im Schrank.",
+          "expected": {
+            "kind": "talk",
+            "text": "Was hast du draußen am liebsten gemalt?",
+            "actions": [],
+            "language": "de",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "Ich habe Angst, dass mir das Malen gar keinen Spass mehr macht.",
+          "expected": {
+            "kind": "talk",
+            "text": "Das wär schade, gerade weil du es so vermisst.",
+            "actions": [],
+            "language": "de",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "missing-music",
+      "goal": "Stay with the activity or person and avoid repeating a named fear.",
+      "steps": [
+        {
+          "event": "send",
+          "input": "I miss playing the piano.",
+          "expected": {
+            "kind": "talk",
+            "text": "What did you love playing?",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        },
+        {
+          "event": "send",
+          "input": "I'm afraid I won't enjoy it anymore.",
+          "expected": {
+            "kind": "talk",
+            "text": "That would sting, especially when you’ve missed it this much.",
+            "actions": [],
+            "language": "en",
+            "mode": "talk",
+            "localOnly": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,566 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "JustNoise Echo",
+    "version": "1.0.0",
+    "description": "HTTPS only. Objects have unique keys. Integers must use integer literals. All text limits are measured in UTF-16 code units. The x- limits supplement JSON Schema, which counts Unicode code points."
+  },
+  "paths": {
+    "/echo": {
+      "post": {
+        "operationId": "reflectWithEcho",
+        "summary": "Generate a single Echo reply or perspective card",
+        "description": "Use only the current session’s text turns. Do not include identifiers, drawings, audio, saved cards or session metadata. Each request is independent.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "UTF-8 JSON with no content encoding or query parameters. The entire body must fit in 48 KiB.",
+          "x-maxBytes": 49152,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EchoRequest"
+              },
+              "examples": {
+                "request-reply": {
+                  "externalValue": "./fixtures/request-reply.json"
+                },
+                "request-card": {
+                  "externalValue": "./fixtures/request-card.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A reply for task reply, a card for task card, or fixed support text in the requested language for either task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EchoResponse"
+                },
+                "examples": {
+                  "reply": {
+                    "externalValue": "./fixtures/reply.json"
+                  },
+                  "card": {
+                    "externalValue": "./fixtures/card.json"
+                  },
+                  "support": {
+                    "externalValue": "./fixtures/support.json"
+                  },
+                  "support-de": {
+                    "externalValue": "./fixtures/support-de.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, envelope, context or version, or a request over insecure transport.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "invalid_request",
+                            "secure_transport_required"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Supabase access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthorized"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "error": {
+                    "externalValue": "./fixtures/error.json"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 48 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "too_large"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected UTF-8 application/json without content encoding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unsupported_media_type"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The model explicitly refused. Do not retry or generate a replacement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "refused"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "refused": {
+                    "externalValue": "./fixtures/refused.json"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Echo request limit reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Invalid provider result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "invalid_response"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unavailable"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Request timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EchoError"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "timeout"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Supabase access token"
+      }
+    },
+    "schemas": {
+      "EchoRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contractVersion",
+          "task",
+          "lang",
+          "turns",
+          "allowOffer",
+          "used"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "task": {
+            "type": "string",
+            "enum": [
+              "reply",
+              "card"
+            ]
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "de"
+            ]
+          },
+          "turns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/EchoTurn"
+            },
+            "contains": {
+              "properties": {
+                "role": {
+                  "const": "user"
+                }
+              }
+            },
+            "description": "Oldest first. Combined turn text must fit in 16,000 UTF-16 code units.",
+            "x-maxTotalUtf16CodeUnits": 16000
+          },
+          "allowOffer": {
+            "type": "boolean"
+          },
+          "used": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 5,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "description": "Card indices already drawn in this session. Empty for replies."
+          }
+        },
+        "if": {
+          "properties": {
+            "task": {
+              "const": "reply"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "used": {
+              "maxItems": 0
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "allowOffer": {
+              "const": false
+            }
+          }
+        }
+      },
+      "EchoTurn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "text"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 3200,
+            "x-maxUtf16CodeUnits": 3200,
+            "pattern": "\\S"
+          }
+        }
+      },
+      "EchoResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/EchoReply"
+          },
+          {
+            "$ref": "#/components/schemas/EchoCard"
+          }
+        ]
+      },
+      "EchoReply": {
+        "description": "Offer is valid only when allowOffer was true. Support always uses the fixed text matching lang, including when requested task was card.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contractVersion",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "talk",
+              "listen",
+              "expression",
+              "offer",
+              "close",
+              "support"
+            ]
+          },
+          "text": {
+            "$ref": "#/components/schemas/PlainText",
+            "maxLength": 225,
+            "x-maxUtf16CodeUnits": 225,
+            "pattern": "^[^?]*\\??[^?]*$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "listen",
+                    "close"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "text": {
+                  "pattern": "^[^?]*$"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "support"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "text": {
+                  "enum": [
+                    "Please reach out to someone who can be with you now. If you might hurt yourself soon, call local emergency services. Are you safe right now?",
+                    "Bitte hol jetzt jemanden zu dir. Wenn du dich gleich verletzen könntest, ruf den örtlichen Notruf. Bist du gerade in Sicherheit?"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "EchoCard": {
+        "description": "Index i must be absent from the request’s used array. Combined card text must not contain a full user turn of 22 or more UTF-16 code units after case folding and collapsing whitespace.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contractVersion",
+          "kind",
+          "i",
+          "insight",
+          "question"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "kind": {
+            "type": "string",
+            "const": "card"
+          },
+          "i": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "insight": {
+            "$ref": "#/components/schemas/PlainText",
+            "maxLength": 72,
+            "x-maxUtf16CodeUnits": 72,
+            "pattern": "^[^?]*$"
+          },
+          "question": {
+            "$ref": "#/components/schemas/PlainText",
+            "maxLength": 115,
+            "x-maxUtf16CodeUnits": 115,
+            "pattern": "^[^?]*[^?\\s][^?]*\\?$"
+          }
+        }
+      },
+      "PlainText": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S",
+        "not": {
+          "pattern": "[<>{}@\\u0000-\\u001f\\u007f`]|[Hh][Tt][Tt][Pp][Ss]?:|[Ww]{3}\\.|\\b(?:[Ss][Kk]-|[Bb][Ee][Aa][Rr][Ee][Rr]\\s+)|(?:\\d[ ().+-]*){7}|\\b[\\da-fA-F]{8}-(?:[\\da-fA-F]{4}-){3}[\\da-fA-F]{12}\\b|\\[[^\\]]*\\]\\(|\\*\\*|^\\s*#|[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+        },
+        "description": "Single-line plain text. The service additionally screens for formatted text and apparent private information."
+      },
+      "EchoError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contractVersion",
+          "code"
+        ],
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "secure_transport_required",
+              "unauthorized",
+              "too_large",
+              "unsupported_media_type",
+              "refused",
+              "rate_limited",
+              "invalid_response",
+              "unavailable",
+              "timeout"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

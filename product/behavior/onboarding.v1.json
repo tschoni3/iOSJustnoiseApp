@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "years": 70,
+  "wakingHoursPerDay": 16,
+  "lossHoursPerDay": 5,
+  "savedMinutesPerDay": 90,
+  "lossYears": 22,
+  "savedWholeYears": 6,
+  "months": 840,
+  "gridCheckpoints": {
+    "lifeToLoss": { "revealed": 840, "lost": 0, "recovered": 0 },
+    "lossToReturn": { "revealed": 840, "lost": 175, "recovered": 0 },
+    "returnComplete": { "revealed": 840, "lost": 175, "recovered": 53 }
+  },
+  "iosRefined": {
+    "screens": ["hook", "hours", "life", "reclaim", "ideas", "meet"],
+    "examples": [
+      { "hours": 1, "targetMinutes": 30, "phoneMonths": 35, "recoveredMonths": 18 },
+      { "hours": 5, "targetMinutes": 180, "phoneMonths": 175, "recoveredMonths": 70 },
+      { "hours": 7, "targetMinutes": 240, "phoneMonths": 245, "recoveredMonths": 105 },
+      { "hours": 16, "targetMinutes": 480, "phoneMonths": 560, "recoveredMonths": 280 }
+    ]
+  },
+  "firstSessionGuide": [
+    { "phase": "ready",  "blocked": false, "next": "ready" },
+    { "phase": "ready",  "blocked": true,  "next": "active" },
+    { "phase": "active", "blocked": true,  "next": "active" },
+    { "phase": "active", "blocked": false, "next": "closed" },
+    { "phase": "closed", "blocked": true,  "next": "closed" },
+    { "phase": "closed", "blocked": false, "next": "closed" }
+  ],
+  "initialMode": "Focus",
+  "presets": [
+    "Focus",
+    "Work",
+    "Study",
+    "Sleep"
+  ]
+}

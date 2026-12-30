@@ -10,6 +10,7 @@ on:
       - "justnoiseradioTests/**"
       - "product/behavior/**"
       - "product/api/signal/**"
+      - "product/api/echo/**"
       - "JustNoiseWidget/**"
       - "JustNoiseFocusMonitor/**"
       - "ShieldConfigurationExtension/**"
@@ -26,6 +27,7 @@ on:
       - "justnoiseradioTests/**"
       - "product/behavior/**"
       - "product/api/signal/**"
+      - "product/api/echo/**"
       - "JustNoiseWidget/**"
       - "JustNoiseFocusMonitor/**"
       - "ShieldConfigurationExtension/**"
@@ -42,7 +44,11 @@ permissions:
 
 jobs:
   verify:
-    name: Release build and tests
+    name: Release build and tests (Echo ${{ matrix.echo }})
+    strategy:
+      fail-fast: false
+      matrix:
+        echo: ["NO", "YES"]
     runs-on: macos-26
     timeout-minutes: 45
 
@@ -65,6 +71,7 @@ jobs:
 
       - name: Build and test
         env:
+          JUSTNOISE_ECHO: ${{ matrix.echo }}
           DERIVED_DATA_PATH: ${{ runner.temp }}/justnoise-derived-data
           SPM_CACHE_PATH: ${{ runner.temp }}/justnoise-source-packages
           RESULT_BUNDLE_PATH: ${{ runner.temp }}/justnoise-test-results.xcresult
@@ -74,7 +81,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: justnoise-test-results
+          name: justnoise-test-results-echo-${{ matrix.echo }}
           path: ${{ runner.temp }}/justnoise-test-results.xcresult
           if-no-files-found: ignore
           retention-days: 7

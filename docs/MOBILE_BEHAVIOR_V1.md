@@ -1,5 +1,115 @@
 # Mobile behavior contract v1
 
+## First run · Time in dots
+
+The iOS introduction uses the six screens in the [Refined example](../product/behavior/onboarding.v1.json).
+A minute becomes half an hour. A daily estimate from 1 to 16 hours colors
+the corresponding share of 840 calendar months in an illustrative 70 years.
+Eight hours of sleep account for the dim third. A possible reduction uses
+half the daily hours rounded up to a whole hour, with 30 minutes as the
+alternative for one hour. Only phone dots turn green. At five hours, three
+hours instead would free 70 months, nearly six years. Illustrations bring
+the difference back to today. Skipping the estimate goes straight to the
+illustrations without suggesting a personal result. No usage data is read
+or stored. Reduce Motion shows the final values and manual illustrations.
+
+This is an iOS presentation change. The Android example still uses the
+original fixed five-hour and 90-minute waking-year comparison. The first
+mode, pairing, sign-in and first session rules stay the same. In particular,
+Meet Zap leads to setup on iOS. The scan comes after saving the mode.
+
+A new draft suggests Focus. Suggestions only set the name. The user must choose
+real targets and save. iOS presents Screen Time consent and the system picker.
+Android uses installed apps, then keeps its dedicated Accessibility disclosure,
+affirmative consent and system settings after pairing. OS permission and NFC
+dialogs stay native. Account providers, email confirmation and recovery follow
+the actual platform responses. Pairing never starts a session. The guide hands
+off to each platform's existing session controls, including emergency access.
+The first session guide starts with a scan prompt, then shows elapsed time and
+invites the user to check a selected app. A canceled or rejected scan keeps
+the current step. When blocking ends the guide closes, even for short sessions.
+Normal completion receipts remain available and cannot restart the guide.
+Completed installations keep their existing state and modes.
+
+## Shuffle with Echo on iOS
+
+During an active Zap, signed-in users with Screen Time access can rub the Zap
+to open the [card deck](IOS_ECHO.md) in both Debug and Release. It flips like
+the idle carousel without switching modes. Faster rubbing strengthens the
+glow and vibration. Slower movement softens both. The glow fades on a pause.
+Lifting while moving lets the disc coast in the same direction until upright.
+Faster swipes spin longer and taper smoothly to a stop.
+Only sustained rubbing inside the disc contributes to the unlock. The **Discover Echo**
+accessibility action opens the same deck. Taps and long presses keep their usual
+actions. Echo never appears automatically. Reopening Echo resumes an unfinished
+round. A completed round stays retired for that Zap across app restarts.
+The deck has 20 events and allows one redraw per Zap.
+Four creative cards offer an optional AI ending after consent. Offline play,
+sketches and reactions work locally. Previously saved Gems remain readable.
+The [iOS contract](../product/behavior/echo-ios/contract.v1.json) describes the
+deck. Android and the existing server API are unchanged.
+
+## Focus app cleanup · December 25
+
+Both configurations open the same Zap screen. The timer, manual start, NFC stop,
+Emergency Unzap, app restrictions, schedules and session history remain available.
+On iOS, Home, Schedule and Timeline share a bottom tab bar while idle. Settings
+opens from the gear at the top right of each tab. Swiping the disc still changes
+modes. Idle swipes use light vibration during movement and a selection
+tick when the mode changes. Manual and scheduled starts return to the session, hide the tabs and
+replace Settings with the life preserver. Only confirming Emergency Unzap spends
+a token. After the session, the idle screen returns to Home. A day shows the date and protected time. The density rules below
+remain unchanged. No reflection count, journal, weekly review, personality type,
+recording, AI comment or percentage boost is part of the focus flow.
+
+On iOS, choosing a configured mode returns to Home immediately. Its row shows
+the name and color, with a checkmark on the selected mode. The outline pencil
+opens the editor without switching modes. The editor shows the selected apps,
+categories and sites with separate counts. Empty modes show “Choose apps to block”.
+Choosing an empty mode or trying to start one opens the system app picker.
+Cancelling leaves the selection unchanged.
+After a failed session scan, retry is available for the same action and
+session only. Cancelling a scan stays silent. The schedule editor previews
+the draft in local time and flags disabled schedules. Opening a mode editor
+from a draft preserves the unsaved schedule fields.
+
+On iOS, the one-time picker starts at the first five-minute slot that leaves
+time to register with Device Activity. If the time expires while the editor is
+open, the user reviews a new date and time before saving. An expired one-off
+needs a new date to run again. A weekly plan can start on the same weekday
+next week. Changing the set of weekdays updates the monitor even if the
+next start stays the same. If saved schedules cannot be read, the app keeps
+the original data, blocks edits and mode deletion, and offers a retry.
+
+The iOS Lock Screen Live Activity shows the Zap, mode name, elapsed timer and
+scan instruction. New activities use the mode color at session start. Older
+activities without color data use a neutral background. Finishing a session
+freezes its matching activity at the completed duration and requests immediate
+removal. A quick restart ignores activities being closed.
+
+On iOS, Home and Timeline count overlapping protected seconds once. Each daily
+slice must last at least a minute to appear in the completed daily total.
+Timeline keeps the individual session rows. All-time totals in the year view
+include shorter intervals and count each original Zap. Open the year view
+from the month name.
+
+On iOS the existing 20-minute completion threshold and review policy still apply.
+Short sessions return directly to Zap. The longer summary shows a mode-specific
+illustration, mode and protected duration. Emergency Unzap uses a neutral title
+without artwork. The existing optional schedule offer and Done action remain.
+No weekly or streak prompt follows.
+Older session records retain their original data on append. New records contain
+only the ID, start date, duration and optional mode name. Legacy recordings remain covered by account deletion.
+
+No app reminders or scheduled nudges. On iOS, launch cancels the three legacy
+reminder identifiers without requesting notification permission. Schedules use
+Device Activity independently of those reminders. Both platforms retain the live
+timer. iOS uses ActivityKit. Android uses only an eligible silent Live Update
+with no regular notification fallback. Android exact alarm access remains
+separate from Live Update permission.
+
+## Earlier platform decisions
+
 Contract version: 1.0.0
 
 This document describes observable Justnoise behavior that should remain consistent across iOS and Android. It separates portable product rules from platform adapters. It characterizes the published iOS direction without turning framework quirks or unverified schedule behavior into permanent requirements.

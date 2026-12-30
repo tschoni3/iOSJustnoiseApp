@@ -73,31 +73,32 @@ final class AccountDeletionCoordinator {
         self.setSignedOut = setSignedOut
     }
 
-    func deleteAccount(accessToken: String?) async throws {
+    func deleteAccount(accountID: UUID, accessToken: String?) async throws {
         // This must remain the first mutation boundary. Failed remote deletion preserves
         // every local preference, file, session, and active product state.
         try await remoteDeleter.deleteAccount(accessToken: accessToken)
 
-        let markerCreationError = establishRetryMarker()
+        let markerCreationError = establishRetryMarker(accountID: accountID)
         try await completePendingLocalCleanup(markerCreationError: markerCreationError)
     }
 
     @discardableResult
     func retryPendingLocalCleanupIfNeeded() async throws -> Bool {
         guard cleaner.hasPendingCleanup else { return false }
-        let markerCreationError = establishRetryMarker()
-        try await completePendingLocalCleanup(markerCreationError: markerCreationError)
+        // The original marker or fallback owns the deletion target, even after sign-out.
+        // Recreating it from the current session could delete another account's Gems.
+        try await completePendingLocalCleanup(markerCreationError: nil)
         return true
     }
 
     /// Returns an error only when no authoritative atomic marker could be established.
     /// A redundant defaults gate is set so launch still refuses to hydrate account data.
-    private func establishRetryMarker() -> Error? {
+    private func establishRetryMarker(accountID: UUID) -> Error? {
         do {
-            try cleaner.markCleanupPending()
+            try cleaner.markCleanupPending(accountID: accountID)
             return nil
         } catch {
-            cleaner.markFallbackCleanupPending()
+            cleaner.markFallbackCleanupPending(accountID: accountID)
             return error
         }
     }
@@ -158,16 +159,13 @@ final class AccountDeletionCoordinator {
 @MainActor
 final class LiveAccountDeletionSystemEffects: AccountDeletionSystemEffecting {
     private let nfcViewModel: NFCViewModel
-    private let signalStore: SignalStore
 
-    init(nfcViewModel: NFCViewModel, signalStore: SignalStore) {
+    init(nfcViewModel: NFCViewModel) {
         self.nfcViewModel = nfcViewModel
-        self.signalStore = signalStore
     }
 
     func quiesceRuntime() {
         nfcViewModel.quiesceForAccountDeletion()
-        signalStore.quiesceForAccountDeletion()
     }
 
     func clearRestrictionsAndMonitoring() {
@@ -187,7 +185,6 @@ final class LiveAccountDeletionSystemEffects: AccountDeletionSystemEffecting {
 
     func resetInMemoryState() {
         nfcViewModel.resetInMemoryStateForAccountDeletion()
-        signalStore.resetInMemoryStateForAccountDeletion()
     }
 }
 

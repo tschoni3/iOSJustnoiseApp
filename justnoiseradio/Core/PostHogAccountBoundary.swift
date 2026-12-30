@@ -171,7 +171,14 @@ struct PostHogRuntimeClient {
     let identify: (_ distinctID: String, _ userProperties: [String: Any]?) -> Void
 
     static func live(config: PostHogConfig) -> PostHogRuntimeClient {
-        PostHogRuntimeClient(
+        #if DEBUG
+        // Hosted UI tests create real windows. Do not initialize the SDK or
+        // flush the simulator's previous event queue while rendering fixtures.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return PostHogRuntimeClient(setup: {}, close: {}, capture: { _, _ in }, identify: { _, _ in })
+        }
+        #endif
+        return PostHogRuntimeClient(
             setup: {
                 PostHogSDK.shared.setup(config)
             },

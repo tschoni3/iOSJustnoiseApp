@@ -1,104 +1,107 @@
-//  PasswordUpdateView.swift
-//
-
 import SwiftUI
+import Supabase
+
+extension Notification.Name {
+    static let jnPasswordDidChange = Notification.Name("justnoise.passwordDidChange")
+}
 
 struct PasswordUpdateView: View {
+    /// A one-time recovery code delivered by the URL router.
     let token: String?
-    @State private var newPassword = ""
-    @State private var confirmPassword = ""
-    @State private var isProcessing = false
-    @State private var statusMessage: String?
-    @Environment(\.dismiss) var dismiss
-    @EnvironmentObject var supabaseManager: SupabaseManager
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var manager: SupabaseManager
+    @State private var flow: PasswordRecovery?
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var pending = false
+    @State private var updated = false
+    @State private var expired = false
+    @State private var message: LocalizedStringKey?
+    @FocusState private var passwordFocused: Bool
+    @FocusState private var confirmationFocused: Bool
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 16) {
-                Text("Reset Your Password")
-                    .font(.title)
-                    .padding()
-
-                SecureField("New Password", text: $newPassword)
-                    .padding()
-                    .background(Color(.systemGray6))
-                    .cornerRadius(8)
-
-                SecureField("Confirm New Password", text: $confirmPassword)
-                    .padding()
-                    .background(Color(.systemGray6))
-                    .cornerRadius(8)
-
-                if let statusMessage = statusMessage {
-                    Text(statusMessage)
-                        .foregroundColor(.red)
+        AccountScreen(tint: updated ? AccountTone.aqua : AccountTone.iris, back: nil) {
+            Spacer(minLength: 30)
+            if updated {
+                AccountEmblem(symbol: "checkmark", tint: AccountTone.aqua)
+                AccountHeading("Password updated.", body: "Use your new password to log in.")
+                    .padding(.top, 40)
+                Spacer(minLength: 40)
+                AccountAction("Done") { dismiss() }
+            } else if expired || token?.isEmpty != false {
+                AccountEmblem(symbol: "envelope")
+                AccountHeading("Request a new link.", body: "Open the latest password reset email on the device where you requested it.")
+                    .padding(.top, 40)
+                Spacer(minLength: 40)
+                AccountAction("Back to login") { dismiss() }
+            } else {
+                AccountEmblem(symbol: "key")
+                AccountHeading("Set a new password", body: "Use at least 6 characters.")
+                    .padding(.top, 28)
+                    .padding(.bottom, 40)
+                AccountField(title: "New password", value: $password, kind: .newPassword, submitLabel: .next,
+                             submit: { confirmationFocused = true }, focus: $passwordFocused)
+                AccountField(title: "Confirm new password", value: $confirmation, kind: .newPassword,
+                             submit: submit, focus: $confirmationFocused)
+                    .padding(.top, 18)
+                if let message {
+                    Text(message)
+                        .font(.subheadline)
                         .multilineTextAlignment(.center)
-                        .padding()
+                        .foregroundStyle(Color(red: 1, green: 0.67, blue: 0.58))
+                        .padding(.top, 14)
                 }
-
-                Button {
-                    Task {
-                        guard !newPassword.isEmpty, !confirmPassword.isEmpty else {
-                            statusMessage = "Please fill in all fields."
-                            return
-                        }
-                        guard newPassword == confirmPassword else {
-                            statusMessage = "Passwords do not match."
-                            return
-                        }
-                        guard newPassword.isStrongPassword else {
-                            statusMessage = "Password is too weak (min 6 chars)."
-                            return
-                        }
-                        guard let token = token else {
-                            statusMessage = "Invalid reset token."
-                            return
-                        }
-                        isProcessing = true
-                        do {
-                            try await supabaseManager.updatePassword(with: token, newPassword: newPassword)
-                            statusMessage = "Your password has been updated successfully."
-                            // Pause briefly to let the user read the message, then dismiss.
-                            try await Task.sleep(nanoseconds: 2_000_000_000)
-                            dismiss()
-                        } catch {
-                            statusMessage = "Failed to update password: \(error.localizedDescription)"
-                        }
-                        isProcessing = false
-                    }
-                } label: {
-                    if isProcessing {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    } else {
-                        Text("Update Password")
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    }
-                }
-                .background(Color.blue)
-                .foregroundColor(.white)
-                .cornerRadius(8)
-
-                Spacer()
+                Spacer(minLength: 18)
+                AccountLink("Cancel") { dismiss() }
+                AccountAction("Update password", action: submit).padding(.top, 14)
             }
-            .padding()
-            .navigationBarTitle("Reset Password", displayMode: .inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
+        }
+        .disabled(pending)
+        .overlay { if pending { AccountProgress() } }
+        .interactiveDismissDisabled(pending)
+        .onDisappear {
+            flow?.discard()
+            flow = nil
+        }
+    }
+
+    private func submit() {
+        guard let token, !pending else { return }
+        guard password.isStrongPassword else {
+            message = "Use at least 6 characters."
+            return
+        }
+        guard password == confirmation else {
+            message = "Passwords don’t match."
+            return
+        }
+        passwordFocused = false
+        confirmationFocused = false
+        pending = true
+        message = nil
+        let recovery = flow ?? PasswordRecovery(code: token, manager: manager)
+        flow = recovery
+        Task { @MainActor in
+            defer { pending = false }
+            do {
+                try await recovery.update(password: password)
+                password = ""
+                confirmation = ""
+                updated = true
+                NotificationCenter.default.post(name: .jnPasswordDidChange, object: nil)
+            } catch PasswordRecovery.Failure.linkUnavailable {
+                expired = true
+            } catch let error as AuthError where error.errorCode == .samePassword || error.errorCode == .weakPassword {
+                message = "Choose a stronger password you haven’t used before."
+            } catch {
+                message = "Couldn’t update your password. Check your connection and try again."
             }
         }
     }
 }
 
-struct PasswordUpdateView_Previews: PreviewProvider {
-    static var previews: some View {
-        PasswordUpdateView(token: "sampleToken")
-            .environmentObject(SupabaseManager.shared)
-    }
+#Preview("Update password") {
+    PasswordUpdateView(token: "preview")
+        .environmentObject(SupabaseManager.shared)
 }

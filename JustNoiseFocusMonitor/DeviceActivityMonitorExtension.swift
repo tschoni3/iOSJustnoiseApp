@@ -11,6 +11,7 @@ final class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     private let store = ManagedSettingsStore()
 
     private func clearAllShields() {
+        store.application.denyAppRemoval = nil
         store.shield.applications = nil
         store.shield.applicationCategories = nil
         store.shield.webDomains = nil
@@ -56,50 +57,36 @@ final class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             }
         }
 
-        // Need selection payload to apply shields
-        guard let data = ud.data(forKey: SharedKeys.selectionDataKey),
-              let sel  = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) else {
-            LOG.error("No selection payload → skip shielding")
-            return
-        }
+        guard let scheduleID = ud.string(forKey: SharedKeys.activeScheduleIdKey) else { return }
+        let recurring = !(ud.array(forKey: SharedKeys.allowedWeekdaysKey) ?? []).isEmpty
+        let applied = FocusSessionTransition.coordinated(in: ud) {
+            guard FocusSessionTransition.canDeliver(in: ud, planned: plannedEpoch, scheduleID: scheduleID, now: now),
+                  let data = ud.data(forKey: SharedKeys.selectionDataKey),
+                  let sel = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data),
+                  !sel.applicationTokens.isEmpty || !sel.categoryTokens.isEmpty || !sel.webDomainTokens.isEmpty,
+                  ud.string(forKey: SharedKeys.activeModeIdKey) != nil else { return false }
 
-        // Apply shields on main thread
-        DispatchQueue.main.async {
-            let mainGate = self.deletionGate(for: ud)
-            guard mainGate.performMutationIfActive({
+            // Publish recovery information before placing restrictions. A queued
+            // shield write could otherwise run after an immediate Emergency Unzap.
+            return gate.performMutationIfActive {
+                let timestamp = Int(now.timeIntervalSince1970)
+                ud.set("ext", forKey: SharedKeys.shieldOwnerKey)
+                ud.set(now, forKey: SharedKeys.sessionStartKey)
+                ud.set(timestamp, forKey: SharedKeys.lastApplyEpochKey)
+                ud.set(scheduleID, forKey: SharedKeys.lastFiredScheduleIdKey)
+                ud.set(timestamp, forKey: SharedKeys.lastFiredEpochKey)
+                ud.set(true, forKey: SharedKeys.isAppsBlockedKey)
+                ud.synchronize()
+                self.store.application.denyAppRemoval = StrictMode.removalRestriction(in: ud)
                 self.store.shield.applications = sel.applicationTokens
                 self.store.shield.applicationCategories = .specific(sel.categoryTokens, except: [])
                 self.store.shield.webDomains = sel.webDomainTokens
                 self.store.shield.webDomainCategories = .specific(sel.categoryTokens, except: [])
-            }) else {
-                LOG.info("intervalDidStart: discarded late shield mutation")
-                return
             }
         }
-
-        // Mirror ACTIVE state for the app
-        guard gate.setIfActive(true, forKey: SharedKeys.isAppsBlockedKey),
-              gate.setIfActive("ext", forKey: SharedKeys.shieldOwnerKey) else { return }
-
-        // ✅ Write a real session start so the app can adopt immediately
-        guard gate.setIfActive(now, forKey: SharedKeys.sessionStartKey) else { return }
-
-        guard gate.setIfActive(
-            Int(now.timeIntervalSince1970),
-            forKey: SharedKeys.lastApplyEpochKey
-        ) else { return }
-
-        // Stamp "start" markers (for UI 'Last fired')
-        if let activeId = ud.string(forKey: SharedKeys.activeScheduleIdKey) {
-            guard gate.setIfActive(activeId, forKey: SharedKeys.lastFiredScheduleIdKey),
-                  gate.setIfActive(
-                    Int(now.timeIntervalSince1970),
-                    forKey: SharedKeys.lastFiredEpochKey
-                  ) else { return }
-        }
-
-        guard gate.continueIfActive() else { return }
-        ud.synchronize()
+        guard applied, gate.continueIfActive() else { return }
+        ScheduledStartUpload.shared.start(schedule: scheduleID, planned: plannedEpoch,
+                                         recurring: recurring, now: now)
         LOG.info("Applied shields at now=\(now.timeIntervalSince1970, privacy: .public)")
     }
 
@@ -112,43 +99,24 @@ final class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             return
         }
 
-        // Who owns the shields?
-        let owner = ud.string(forKey: SharedKeys.shieldOwnerKey) // "app" | "ext" | nil
-        // If the app has a running/manual session (timestamp present), don't clear from the extension.
-        let appHasManualSession = (ud.object(forKey: SharedKeys.sessionStartKey) as? Date) != nil
-
-        if owner == "ext", appHasManualSession == false {
-            // ✅ Extension owns shields and no manual session → safe to clear
-            guard gate.performMutationIfActive({
-                self.clearAllShields()
-            }) else { return }
-
-            guard gate.setIfActive(false, forKey: SharedKeys.isAppsBlockedKey),
-                  gate.removeIfActive(SharedKeys.shieldOwnerKey) else { return }
-
-            // ✅ Since the extension started it, also clear the adoption start
-            guard gate.removeIfActive(SharedKeys.sessionStartKey) else { return }
-        } else {
-            // ❎ App owns shields or manual session active → leave shields alone
-            LOG.info("intervalDidEnd: skip clearing (owner=\(owner ?? "nil", privacy: .public), manual=\(appHasManualSession, privacy: .public))")
-        }
-
-        // End markers (keep)
-        if let activeId = ud.string(forKey: SharedKeys.activeScheduleIdKey) {
+        // A monitor window is only a delivery mechanism. Even a session
+        // missing its timestamp must stay recoverable through Unzap.
+        FocusSessionTransition.coordinated(in: ud) {
             let now = Int(Date().timeIntervalSince1970)
-            guard gate.setIfActive(activeId, forKey: SharedKeys.lastEndedScheduleIdKey),
-                  gate.setIfActive(now, forKey: SharedKeys.lastEndedEpochKey) else { return }
+            let planned = ud.integer(forKey: SharedKeys.plannedStartKey)
+            guard planned > 0, planned <= now,
+                  let id = ud.string(forKey: SharedKeys.activeScheduleIdKey) else { return }
+            _ = gate.performMutationIfActive {
+                ud.set(id, forKey: SharedKeys.lastEndedScheduleIdKey)
+                ud.set(now, forKey: SharedKeys.lastEndedEpochKey)
+                // Keep the schedule ID for the next repeating callback.
+                if (ud.array(forKey: SharedKeys.allowedWeekdaysKey) ?? []).isEmpty {
+                    ud.removeObject(forKey: SharedKeys.activeScheduleIdKey)
+                    ud.removeObject(forKey: SharedKeys.plannedStartKey)
+                    ud.removeObject(forKey: SharedKeys.allowedWeekdaysKey)
+                    ud.removeObject(forKey: SharedKeys.lastApplyEpochKey)
+                }
+            }
         }
-        guard gate.removeIfActive(SharedKeys.activeScheduleIdKey) else { return }
-
-        // Optional hygiene: clear planned keys for one-offs
-        if let allowed = ud.array(forKey: SharedKeys.allowedWeekdaysKey) as? [Int], allowed.isEmpty {
-            guard gate.removeIfActive(SharedKeys.plannedStartKey),
-                  gate.removeIfActive(SharedKeys.allowedWeekdaysKey),
-                  gate.removeIfActive(SharedKeys.lastApplyEpochKey) else { return }
-        }
-
-        guard gate.continueIfActive() else { return }
-        ud.synchronize()
     }
 }

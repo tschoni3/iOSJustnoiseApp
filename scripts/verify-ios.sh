@@ -43,6 +43,9 @@ common_arguments=(
   -derivedDataPath "${DERIVED_DATA_PATH}"
   -clonedSourcePackagesDirPath "${SPM_CACHE_PATH}"
 )
+if [[ -n "${JUSTNOISE_ECHO:-}" ]]; then
+  common_arguments+=("JUSTNOISE_ECHO=${JUSTNOISE_ECHO}")
+fi
 
 echo "==> Xcode"
 xcodebuild -version

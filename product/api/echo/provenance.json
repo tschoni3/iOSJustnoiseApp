@@ -1,0 +1,20 @@
+{
+  "provenanceVersion": 1,
+  "source": {
+    "repository": "https://github.com/tschoni3/JustNoiseApp",
+    "contractPath": "contracts/echo/v1",
+    "status": "workspace snapshot",
+    "baseCommit": "d445e7a45025b59ced388465cff3c84dd9ee86fd"
+  },
+  "files": {
+    "fixtures/card.json": "69185232a344c2a4f3816c44de6ffb0c49b137b825f7cc6e1e339ee7e146d58d",
+    "fixtures/error.json": "69bc7076c9321d21a21884c0d3ad0a6260144b1edecbb57d651b96528912445b",
+    "fixtures/refused.json": "c0c63f3c5bc60937ce18acc5d6d031992e0e3a6659a48e72ec18faadc3f52749",
+    "fixtures/reply.json": "ad1395578996654eb38a638fe2b4a1519368671e4282cfdfbeb624027de7254e",
+    "fixtures/request-card.json": "fee7a0ae0980df1b9ee71a7599f4e6220cb6fc654779d9b10544713f9248fcd6",
+    "fixtures/request-reply.json": "3daf0a3284257abbaf4417e4213b71247169d699cc87a7d457a6e07bd9cf2675",
+    "fixtures/support-de.json": "0eeb04bc53a33f7fb37a3d905dd2d07a975ead91fb2e8e29fc04dae2912ce76e",
+    "fixtures/support.json": "7a73b0f2d6ee0dbfd301860a4ddbe540dcfd02585c2b9d2491777f68b4722104",
+    "openapi.yaml": "8d69eb36e094894f80b3b86294ef2033b3d1eecf288d9a3a6c785eb6925ddd4d"
+  }
+}

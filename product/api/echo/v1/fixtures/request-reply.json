@@ -1,0 +1,13 @@
+{
+  "contractVersion": 1,
+  "task": "reply",
+  "lang": "en",
+  "turns": [
+    {
+      "role": "user",
+      "text": "I am torn between keeping my job and starting a studio."
+    }
+  ],
+  "used": [],
+  "allowOffer": true
+}

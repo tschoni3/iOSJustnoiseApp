@@ -3,20 +3,25 @@
 //
 import SwiftUI
 
-// Uncomment if not globally defined
-// typealias Weekday = Int
-
 struct NewScheduleView: View {
     @EnvironmentObject var nfcViewModel: NFCViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @FocusState private var editingName: Bool
 
     @State private var name: String = ""
-    @State private var date: Date = Date()                 // full date for one-off; time used for repeats
+    @State private var date = ScheduleEditorTime().earliest
+    @State private var timeWindow = ScheduleEditorTime()
+    @State private var needsTimeReview = false
     @State private var selectedModeId: UUID?               // primitive selection
     @State private var selectedWeekdays: Set<Weekday> = [] // 1=Sun .. 7=Sat
+    @State private var didHydrate = false
+    @State private var modeToEdit: Mode?
+    @State private var creatingMode = false
 
-    private let minuteInterval = 5
     var editingSchedule: Schedule?
+    var initialDraft: Schedule?
 
     // Resolve the selected Mode from the id (or fall back to the VM’s default)
     private var selectedModeResolved: Mode? {
@@ -24,96 +29,204 @@ struct NewScheduleView: View {
         return nfcViewModel.selectedMode
     }
 
-    // Lightweight binding
-    private var modeSelectionBinding: Binding<UUID?> {
-        .init(
-            get: { selectedModeId ?? nfcViewModel.selectedMode?.id },
-            set: { selectedModeId = $0 }
-        )
+    private var hasTargets: Bool { selectedModeResolved?.selectedApps.hasBlockingTargets == true }
+    private var canSave: Bool { hasTargets && !nfcViewModel.scheduleStorageUnavailable }
+    private var modeIndex: Int? { nfcViewModel.modes.firstIndex { $0.id == selectedModeResolved?.id } }
+    private var light: Color { modeIndex.map { HomeLight.color($0) } ?? .gray }
+    private let field = Color(white: 0.165)
+
+    // Keep Save reachable when the keyboard or large text leaves little room for the form.
+    private var scrollSummary: Bool {
+        editingName || typeSize.isAccessibilitySize || verticalSize == .compact
     }
 
-    // MARK: - Body
     var body: some View {
         NavigationStack {
-            Form {
-                Section(header: Text("DETAILS")) {
-                    TextField("Schedule Name", text: $name)
-
-                    datePickers
-
-                    Picker("Mode", selection: modeSelectionBinding) {
-                        ForEach(nfcViewModel.modes, id: \.id) { mode in
-                            Text(mode.name).tag(UUID?.some(mode.id))
+            VStack(spacing: 12) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        details
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(selectedWeekdays.isEmpty ? "One-time schedule" : "Repeat")
+                                .font(.subheadline)
+                                .foregroundStyle(Color(white: 0.76))
+                            RepeatWeekdayPicker(selected: $selectedWeekdays)
                         }
+                        datePickers
+                        if scrollSummary { summary }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 20)
                 }
-
-                Section(header: Text("REPEAT")) {
-                    RepeatWeekdayPicker(selected: $selectedWeekdays)
-                }
-
-                Group {
-                    if selectedWeekdays.isEmpty {
-                        Text("One-time schedule at \(date.formatted(date: .abbreviated, time: .shortened)).")
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .background {
+                    if let modeIndex {
+                        ModeLightSurface(index: modeIndex, compact: false)
                     } else {
-                        Text("Repeats on selected weekdays at \(date.formatted(date: .omitted, time: .shortened)).")
+                        Color(white: 0.115)
                     }
                 }
-                .font(.footnote)
-                .foregroundColor(.secondary)
+                .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .padding(.horizontal, 8)
+
+                VStack(spacing: 10) {
+                    if nfcViewModel.scheduleStorageUnavailable {
+                        ScheduleReadFailure()
+                    } else if !scrollSummary {
+                        summary
+                    }
+                    Button("Save schedule", action: save)
+                        .buttonStyle(JNPrimaryButton())
+                        .disabled(!canSave)
+                        .opacity(canSave ? 1 : 0.45)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
             }
-            .navigationTitle(editingSchedule == nil ? "New Schedule" : "Edit Schedule")
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            .background(Color(white: 0.043).ignoresSafeArea())
+            .navigationTitle(editingSchedule == nil ? "New schedule" : "Edit schedule")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                        .tint(.white)
+                }
             }
             .onAppear(perform: hydrate)
+            .onChange(of: selectedWeekdays.isEmpty) { _, isOneTime in
+                if isOneTime { refreshStart() }
+            }
+            .alert("Review the new start time", isPresented: $needsTimeReview) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The previous time is too close or has passed. Check the new date and time before saving.")
+            }
+            .sheet(item: $modeToEdit) { mode in
+                EditModeView(mode: mode)
+            }
+            .sheet(isPresented: $creatingMode, onDismiss: {
+                if let first = nfcViewModel.modes.first { selectedModeId = first.id }
+            }) {
+                CreateModeView(isPresented: $creatingMode)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder private var summary: some View {
+        if let mode = selectedModeResolved {
+            Text(verbatim: ScheduleEditorSummary.text(
+                mode: mode.name, date: date, weekdays: selectedWeekdays,
+                enabled: editingSchedule?.isEnabled ?? true
+            ))
+            .font(.subheadline)
+            .foregroundStyle(Color(white: 0.84))
+            .multilineTextAlignment(.center)
+            .lineLimit(scrollSummary ? nil : 3)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("schedule.summary")
         }
     }
 
-    // MARK: - Subviews
-    @ViewBuilder private var datePickers: some View {
-        if selectedWeekdays.isEmpty {
-            // One-time: choose a calendar date, then time on 5-min grid; hide past slots when date is today
-            DatePicker(
-                "Date",
-                selection: Binding<Date>(
-                    get: { date },
-                    set: { date = $0 }
-                ),
-                in: Date()...,
-                displayedComponents: [.date]
-            )
-            .datePickerStyle(.compact)
-
-            CustomTimePicker(
-                title: "Time",
-                date: $date,
-                minuteInterval: minuteInterval,
-                hidePastToday: true
-            )
-        } else {
-            // Repeating: time only (no "past" concept)
-            CustomTimePicker(
-                title: "Time",
-                date: $date,
-                minuteInterval: minuteInterval,
-                hidePastToday: false
-            )
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Schedule name").font(.subheadline).foregroundStyle(Color(white: 0.76))
+            VStack(spacing: 0) {
+                TextField("Schedule", text: $name)
+                    .focused($editingName)
+                    .accessibilityLabel("Schedule name")
+                    .font(.headline)
+                    .submitLabel(.done)
+                    .tint(light.mix(with: .white, by: 0.35))
+                    .frame(minHeight: 52)
+                Divider()
+                Menu {
+                    ForEach(nfcViewModel.modes) { mode in
+                        Button {
+                            selectedModeId = mode.id
+                        } label: {
+                            if mode.id == selectedModeResolved?.id {
+                                Label(mode.name, systemImage: "checkmark")
+                            } else {
+                                Text(mode.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Text("Mode").foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if modeIndex != nil {
+                            Circle().fill(light).frame(width: 12, height: 12)
+                                .shadow(color: light.opacity(0.7), radius: 5)
+                        }
+                        Text(selectedModeResolved?.name ?? "Select a mode")
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(nfcViewModel.modes.isEmpty)
+            }
+            .padding(.horizontal, 16)
+            .background(field, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            if !hasTargets {
+                Group {
+                    if nfcViewModel.modes.isEmpty {
+                        Button("Create a mode", systemImage: "plus") { creatingMode = true }
+                    } else if let mode = selectedModeResolved {
+                        Button("Edit mode to add apps or sites", systemImage: "pencil") {
+                            modeToEdit = mode
+                        }
+                    } else {
+                        Text("Choose a mode above to save this schedule.")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.orange)
+                .frame(minHeight: 44)
+                .disabled(nfcViewModel.strictModeLocked)
+            }
         }
+    }
+
+    private var datePickers: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if selectedWeekdays.isEmpty {
+                DatePicker("Date", selection: Binding(
+                    get: { date },
+                    set: { date = timeWindow.validStart($0) }
+                ), in: Calendar.current.startOfDay(for: timeWindow.earliest)..., displayedComponents: [.date])
+                    .datePickerStyle(.compact)
+                    .frame(minHeight: 44)
+                Divider()
+            }
+            CustomTimePicker(date: $date, earliest: selectedWeekdays.isEmpty ? timeWindow.earliest : nil)
+        }
+        .padding(16)
+        .background(field, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     // MARK: - Actions
     private func save() {
-        guard let mode = selectedModeResolved, mode.selectedApps.hasBlockingTargets else { return }
-
-        var saveDate = trimSeconds(date)
-
-        if selectedWeekdays.isEmpty,
-           Calendar.current.isDate(saveDate, inSameDayAs: Date()),
-           let floor = nextValidSlotCeil(from: Date(), interval: minuteInterval),
-           saveDate < floor {
-            saveDate = floor
+        guard canSave, let mode = selectedModeResolved else { return }
+        // A draft can stay open through a clock change, or while editing a mode.
+        // Never save a different start than the one the user just reviewed.
+        if selectedWeekdays.isEmpty && !refreshStart() {
+            needsTimeReview = true
+            return
         }
 
         let isEnabled = editingSchedule?.isEnabled ?? true
@@ -122,88 +235,165 @@ struct NewScheduleView: View {
             id: editingSchedule?.id ?? UUID(),
             name: name.isEmpty ? "Schedule" : name,
             modeId: mode.id,
-            date: saveDate,
+            date: date,
             repeatWeekdays: Array(selectedWeekdays.sorted()),
             isEnabled: isEnabled,
             lastFireDate: editingSchedule?.lastFireDate
         )
 
-        if editingSchedule == nil { nfcViewModel.addSchedule(schedule) }
-        else { nfcViewModel.updateSchedule(schedule) }
+        if editingSchedule == nil {
+            nfcViewModel.addSchedule(schedule)
+            if !nfcViewModel.scheduleStorageUnavailable {
+                Analytics.capture("schedule_created", props: [
+                    "source": initialDraft == nil ? "schedules" : "session_complete",
+                    "recurring": !schedule.repeatWeekdays.isEmpty
+                ])
+            }
+        } else {
+            nfcViewModel.updateSchedule(schedule)
+        }
 
-
-        NotificationManager.shared.syncPreferredTimeFromSchedules()
-        NotificationManager.shared.scheduleDailyPreSessionNudgeIfNeeded()
-        NotificationManager.shared.scheduleDailyStreakSave()
-
-        dismiss()
+        if !nfcViewModel.scheduleStorageUnavailable { dismiss() }
     }
 
 
     private func hydrate() {
-        if let s = editingSchedule {
+        // Returning from a mode repair must preserve the unsaved date, weekdays and name.
+        guard !didHydrate else { return }
+        didHydrate = true
+        if let s = editingSchedule ?? initialDraft {
             name = s.name
-            date = trimSeconds(s.date)
+            date = Calendar.current.dateInterval(of: .minute, for: s.date)?.start ?? s.date
             selectedWeekdays = Set(s.repeatWeekdays)
             selectedModeId = s.modeId
         } else {
             selectedModeId = nfcViewModel.selectedMode?.id
-            date = trimSeconds(date)
         }
+        if selectedWeekdays.isEmpty { refreshStart() }
     }
 
-    // MARK: - Helpers
-    private func trimSeconds(_ d: Date) -> Date {
-        let cal = Calendar.current
-        var c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
-        c.second = 0
-        return cal.date(from: c) ?? d
+    @discardableResult
+    private func refreshStart() -> Bool {
+        let window = ScheduleEditorTime()
+        timeWindow = window
+        let start = window.validStart(date)
+        guard start != date else { return true }
+        date = start
+        return false
+    }
+}
+
+/// One local five-minute grid for the wheels, preview, Save and re-enabling.
+struct ScheduleEditorTime {
+    static let step = 5
+    let earliest: Date
+    private let calendar: Calendar
+
+    init(now: Date = Date(), calendar: Calendar = .current) {
+        self.calendar = calendar
+        // Leave a second for the debounced handoff to Device Activity.
+        let cutoff = now.addingTimeInterval(DeviceActivityBridge.minLeadSeconds + 1)
+        let minute = calendar.dateInterval(of: .minute, for: cutoff)?.start ?? cutoff
+        let remainder = calendar.component(.minute, from: minute) % Self.step
+        let advance = remainder == 0 && minute == cutoff ? 0 : Self.step - remainder
+        earliest = minute.addingTimeInterval(TimeInterval(advance * 60))
     }
 
-    private func nextValidSlotCeil(from now: Date, interval: Int) -> Date? {
-        let cal = Calendar.current
-        var c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
-        if let m = c.minute {
-            let remainder = m % interval
-            if remainder != 0 { c.minute = m + (interval - remainder) }
+    func validStart(_ proposed: Date) -> Date {
+        let minute = calendar.dateInterval(of: .minute, for: proposed)?.start ?? proposed
+        return max(minute, earliest)
+    }
+}
+
+/// Describes the draft in local time. Device Activity decides the next actual start.
+enum ScheduleEditorSummary {
+    static func text(mode: String, date: Date, weekdays: Set<Weekday>, enabled: Bool,
+                     locale: Locale = .current, calendar: Calendar = .current) -> String {
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
+                                                   calendar: calendar, timeZone: calendar.timeZone))
+        let days = ScheduleDays.order.filter(weekdays.contains)
+        let when: String
+        switch days {
+        case []:
+            when = date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale,
+                                                    calendar: calendar, timeZone: calendar.timeZone))
+        case [2, 3, 4, 5, 6]: when = "weekdays"
+        case [7, 1]: when = "weekends"
+        case ScheduleDays.order: when = "every day"
+        default:
+            if days.count == 1, let day = days.first {
+                when = "every \(ScheduleDays.names[day])"
+            } else {
+                when = ScheduleDays.label(weekdays)
+            }
         }
-        c.second = 0
-        return cal.date(from: c)
+        let description = "\(mode) is set for \(when) at \(time)."
+        return enabled ? description : description + " This schedule is off."
     }
 }
 
 
-// MARK: - Custom 5-Min Picker (hide past times for today)
+// Keep the wheels bound to the same date as the preview. Two independent wheel
+// states can otherwise write a stale hour back while the date moves past midnight.
 private struct CustomTimePicker: View {
-    let title: String
     @Binding var date: Date
-    let minuteInterval: Int
-    let hidePastToday: Bool   // true for one-time (today), false for repeating
+    let earliest: Date?
+    private let calendar = Calendar.current
 
-    @State private var selectedHour: Int = 0
-    @State private var selectedMinute: Int = 0
+    private var startOnDay: Date? {
+        guard let earliest, calendar.isDate(date, inSameDayAs: earliest) else { return nil }
+        return earliest
+    }
 
-    private let allHours = Array(0...23)
+    private var firstHour: Int {
+        startOnDay.map { calendar.component(.hour, from: $0) } ?? 0
+    }
 
-    private func allMinutes() -> [Int] {
-        Array(stride(from: 0, through: 55, by: minuteInterval))
+    private var minutes: [Int] {
+        let start = startOnDay.flatMap {
+            calendar.isDate(date, equalTo: $0, toGranularity: .hour) ? calendar.component(.minute, from: $0) : nil
+        } ?? 0
+        var options = Array(stride(from: start, to: 60, by: ScheduleEditorTime.step))
+        // Preserve the exact minute on an existing schedule predating the grid.
+        let current = calendar.component(.minute, from: date)
+        if !options.contains(current) {
+            options.append(current)
+            options.sort()
+        }
+        return options
+    }
+
+    private func selection(_ unit: Calendar.Component) -> Binding<Int> {
+        Binding(get: { calendar.component(unit, from: date) }, set: { value in
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            parts.setValue(value, for: unit)
+            guard let proposed = calendar.date(from: parts) else { return }
+            date = max(earliest ?? proposed, proposed)
+        })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Start time").font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Text(date, style: .time)
+                    .font(ZapTimerFont.font(size: 36))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
 
             HStack(spacing: 0) {
                 // HOURS
-                Picker(selection: $selectedHour, label: Text("Hour")) {
-                    ForEach(hourOptions(), id: \.self) { h in
+                Picker(selection: selection(.hour), label: Text("Hour")) {
+                    ForEach(Array(firstHour...23), id: \.self) { h in
                         Text(String(format: "%02d", h)).tag(h)
                     }
                 }
                 .pickerStyle(.wheel)
-                .frame(maxWidth: .infinity, minHeight: 120)
+                .frame(maxWidth: .infinity)
+                .frame(height: 148)
                 .clipped()
                 .accessibilityLabel("Hour")
 
@@ -213,126 +403,18 @@ private struct CustomTimePicker: View {
                     .frame(width: 16)
 
                 // MINUTES
-                Picker(selection: $selectedMinute, label: Text("Minute")) {
-                    ForEach(minuteOptions(for: selectedHour), id: \.self) { m in
+                Picker(selection: selection(.minute), label: Text("Minute")) {
+                    ForEach(minutes, id: \.self) { m in
                         Text(String(format: "%02d", m)).tag(m)
                     }
                 }
                 .pickerStyle(.wheel)
-                .frame(maxWidth: .infinity, minHeight: 120)
+                .frame(maxWidth: .infinity)
+                .frame(height: 148)
                 .clipped()
                 .accessibilityLabel("Minute")
             }
-            .onAppear { syncFromDate(clamp: true) }
-            .onChange(of: date) { _, _ in syncFromDate(clamp: true) }
-            .onChange(of: selectedHour) { _, _ in applySelectionFromWheels() }
-            .onChange(of: selectedMinute) { _, _ in applySelectionFromWheels() }
-
-            if hidePastToday, isToday(date) {
-                Text("")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
         }
-    }
-
-    // MARK: - Data sources
-    private func hourOptions() -> [Int] {
-        guard hidePastToday, isToday(date), let floor = nextValidSlotCeil(from: Date()) else {
-            return allHours
-        }
-        let minHour = Calendar.current.component(.hour, from: floor)
-        return Array(minHour...23)
-    }
-
-    private func minuteOptions(for hour: Int) -> [Int] {
-        let base = allMinutes()
-        guard hidePastToday, isToday(date), let floor = nextValidSlotCeil(from: Date()) else {
-            return base
-        }
-
-        let cal = Calendar.current
-        let minHour = cal.component(.hour, from: floor)
-        let minMinute = cal.component(.minute, from: floor)
-
-        if hour > minHour { return base }
-        if hour == minHour { return base.filter { $0 >= minMinute } }
-        // hour < minHour should never appear
-        return []
-    }
-
-    // MARK: - Selection logic
-    private func applySelectionFromWheels() {
-        let cal = Calendar.current
-        var comps = cal.dateComponents([.year, .month, .day], from: date)
-        comps.hour = selectedHour
-        comps.minute = selectedMinute
-        comps.second = 0
-        guard var proposed = cal.date(from: comps) else { return }
-
-        // Clamp if user scrolled into a filtered-out combo
-        if hidePastToday, isToday(proposed), let floor = nextValidSlotCeil(from: Date()), proposed < floor {
-            // Force wheels to first valid slot
-            let h = cal.component(.hour, from: floor)
-            let m = cal.component(.minute, from: floor)
-            if selectedHour != h { selectedHour = h }
-            if selectedMinute != m { selectedMinute = m }
-            proposed = floor
-        }
-
-        date = trimSeconds(proposed)
-    }
-
-    private func syncFromDate(clamp: Bool) {
-        var d = trimSeconds(date)
-
-        // If today and before the floor, bump to floor
-        if clamp, hidePastToday, isToday(d), let floor = nextValidSlotCeil(from: Date()), d < floor {
-            d = floor
-            date = d
-        }
-
-        // Align wheels to current date within allowed options
-        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
-
-        // Fix hour if not in options
-        let hours = hourOptions()
-        if let h = c.hour, hours.contains(h) {
-            selectedHour = h
-        } else if let first = hours.first {
-            selectedHour = first
-        }
-
-        // Fix minute if not in options
-        let minutes = minuteOptions(for: selectedHour)
-        if let m = c.minute, minutes.contains(m) {
-            selectedMinute = m
-        } else if let first = minutes.first {
-            selectedMinute = first
-        }
-    }
-
-    // MARK: - Utilities
-    private func isToday(_ d: Date) -> Bool {
-        Calendar.current.isDateInToday(d)
-    }
-
-    private func trimSeconds(_ d: Date) -> Date {
-        let cal = Calendar.current
-        var c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
-        c.second = 0
-        return cal.date(from: c) ?? d
-    }
-
-    private func nextValidSlotCeil(from now: Date) -> Date? {
-        let cal = Calendar.current
-        var c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
-        if let m = c.minute {
-            let remainder = m % minuteInterval
-            if remainder != 0 { c.minute = m + (minuteInterval - remainder) }
-        }
-        c.second = 0
-        return cal.date(from: c)
     }
 }
 
@@ -340,44 +422,29 @@ private struct CustomTimePicker: View {
 private struct RepeatWeekdayPicker: View {
     @Binding var selected: Set<Weekday>
 
-    private let displayDays: [(label: String, weekday: Weekday)] = [
-        ("M", 2), ("T", 3), ("W", 4), ("T", 5),
-        ("F", 6), ("S", 7), ("S", 1)
-    ]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(displayDays, id: \.weekday) { item in
-                let isOn = selected.contains(item.weekday)
-                Circle()
-                    .fill(isOn ? Color.accentColor : Color.gray.opacity(0.2))
-                    .frame(width: 34, height: 34)
-                    .overlay(
-                        Text(item.label)
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(isOn ? .white : .primary)
-                    )
-                    .onTapGesture { toggle(item.weekday) }
-                    .accessibilityLabel(Text(weekdayFullName(item.weekday)))
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
+        let count = typeSize.isAccessibilitySize ? 4 : 7
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: count)
+        LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(ScheduleDays.order, id: \.self) { day in
+                let isOn = selected.contains(day)
+                let name = ScheduleDays.names[day]
+                Button {
+                    if isOn { selected.remove(day) } else { selected.insert(day) }
+                } label: {
+                    Text(String(name.prefix(1)))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(isOn ? Color.black : Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Circle().fill(isOn ? Color.white : Color(white: 0.16)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(name))
+                .accessibilityAddTraits(isOn ? .isSelected : [])
             }
-        }
-    }
-
-    private func toggle(_ wd: Weekday) {
-        if selected.contains(wd) { selected.remove(wd) } else { selected.insert(wd) }
-    }
-
-    private func weekdayFullName(_ wd: Weekday) -> String {
-        switch wd {
-        case 1: return "Sunday"
-        case 2: return "Monday"
-        case 3: return "Tuesday"
-        case 4: return "Wednesday"
-        case 5: return "Thursday"
-        case 6: return "Friday"
-        case 7: return "Saturday"
-        default: return "Day"
         }
     }
 }
