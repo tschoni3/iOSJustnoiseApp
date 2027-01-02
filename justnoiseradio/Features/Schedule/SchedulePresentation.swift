@@ -9,33 +9,22 @@ struct ScheduleListContent: View {
     let setEnabled: (UUID, Bool) -> Void
     let delete: (IndexSet) -> Void
     let add: () -> Void
+    var linkedModeID: UUID? = nil
+
+    private var linkedIndex: Int? {
+        guard let linkedModeID else { return nil }
+        return modes.firstIndex { $0.id == linkedModeID }
+    }
 
     var body: some View {
         VStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Schedule")
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 22)
-                    .padding(.top, 22)
-                if schedules.isEmpty {
-                    ContentUnavailableView {
-                        Label("Nothing is planned", systemImage: "calendar.badge.clock")
-                    } description: {
-                        if modes.isEmpty {
-                            Text("Create a mode first, then choose when it starts.")
-                        } else {
-                            Text("Choose a mode and a start time.")
-                        }
-                        if !authorized { accessNotice }
-                    }
-                } else {
-                    TimelineView(.everyMinute) { context in
-                        scheduleList(at: context.date)
-                    }
-                }
+            if let linkedIndex {
+                panel
+                    .background { ModeLightSurface(index: linkedIndex, compact: false) }
+                    .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+            } else {
+                panel.mainTabPanel()
             }
-            .mainTabPanel()
             Button(action: add) {
                 Label(modes.isEmpty ? "Create a mode" : "New schedule", systemImage: "plus")
             }
@@ -44,11 +33,44 @@ struct ScheduleListContent: View {
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.bottom, linkedModeID == nil ? 4 : 12)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
         .background(Color(white: 0.043).ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if let linkedIndex {
+                    Text(modes[linkedIndex].name).font(.headline)
+                } else {
+                    Text("Schedule").font(.title.bold())
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 22)
+            .padding(.top, 22)
+            if schedules.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing is planned", systemImage: "calendar.badge.clock")
+                } description: {
+                    if modes.isEmpty {
+                        Text("Create a mode first, then choose when it starts.")
+                    } else if linkedModeID != nil {
+                        Text("Choose a start time.")
+                    } else {
+                        Text("Choose a mode and a start time.")
+                    }
+                    if !authorized { accessNotice }
+                }
+            } else {
+                TimelineView(.everyMinute) { context in
+                    scheduleList(at: context.date)
+                }
+            }
+        }
     }
 
     private var accessNotice: some View {
@@ -83,8 +105,10 @@ struct ScheduleListContent: View {
                 ScheduleRow(schedule: schedule, modeName: index.map { modes[$0].name },
                             modeIndex: index, edit: { edit(schedule) },
                             enabled: Binding(get: { schedule.isUpcoming(at: now) },
-                                             set: { setEnabled(schedule.id, $0) }))
-                    .listRowInsets(EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16))
+                                             set: { setEnabled(schedule.id, $0) }),
+                            linked: linkedModeID != nil)
+                    .listRowInsets(EdgeInsets(top: linkedModeID == nil ? 13 : 6, leading: 16,
+                                             bottom: linkedModeID == nil ? 13 : 6, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(.white.opacity(0.10))
                     .listRowSeparator(schedule.id == schedules.last?.id ? .hidden : .visible, edges: .bottom)
@@ -158,6 +182,7 @@ private struct ScheduleRow: View {
     let modeIndex: Int?
     let edit: () -> Void
     @Binding var enabled: Bool
+    var linked = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var details: String {
@@ -165,7 +190,7 @@ private struct ScheduleRow: View {
         let timing = days.isEmpty
             ? "Once · " + schedule.date.formatted(date: .abbreviated, time: .omitted)
             : ScheduleDays.label(days)
-        guard let modeName, modeName != schedule.name else { return timing }
+        guard !linked, let modeName, modeName != schedule.name else { return timing }
         return modeName + " · " + timing
     }
 
@@ -178,12 +203,13 @@ private struct ScheduleRow: View {
 
     var body: some View {
         let stacked = typeSize >= .xxLarge
-        HStack(spacing: 14) {
+        HStack(spacing: linked ? 9 : 14) {
             Button(action: edit) {
-                HStack(spacing: 12) {
+                HStack(spacing: linked ? 10 : 12) {
                     if !typeSize.isAccessibilitySize {
                         if let modeIndex {
-                            ModeLightSwatch(index: modeIndex)
+                            ModeLightSurface(index: modeIndex, compact: true)
+                                .frame(width: linked ? 37 : 48, height: linked ? 37 : 48)
                                 .opacity(enabled ? 1 : 0.45)
                         } else {
                             Image(systemName: "questionmark")
@@ -218,6 +244,11 @@ private struct ScheduleRow: View {
             Toggle("Enable \(schedule.name)", isOn: $enabled)
                 .labelsHidden()
                 .tint(.green)
+        }
+        .padding(.horizontal, linked ? 12 : 0)
+        .padding(.vertical, linked ? 12 : 0)
+        .background {
+            if linked { RoundedRectangle(cornerRadius: 22).fill(Color(white: 0.16)) }
         }
     }
 }

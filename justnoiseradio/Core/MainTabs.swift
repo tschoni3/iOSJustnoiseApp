@@ -32,7 +32,7 @@ struct MainTabs<Home: View, SchedulePage: View, TimelinePage: View>: View {
             content()
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .principal) { JustnoiseToolbarLogo(height: 18) }
+                    ToolbarItem(placement: .principal) { JustNoiseWordmark.toolbar }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Settings", systemImage: "gearshape", action: settings)
                             .labelStyle(.iconOnly)
@@ -95,14 +95,18 @@ private struct MainTabBar: View {
     }
 }
 
-/// The same inset surface and subtle edge light as the idle Zap.
+/// Idle Home uses a wider, quieter edge so the mode light stays in focus.
 extension View {
-    func mainTabPanel() -> some View {
+    func mainTabPanel(softEdge: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: 44, style: .continuous)
+        let wash = softEdge
+            ? ShadowStyle.inner(color: .white.opacity(0.055), radius: 36, y: -1)
+            : ShadowStyle.inner(color: .white.opacity(0.10), radius: 25, y: -6)
+        let rim = softEdge
+            ? ShadowStyle.inner(color: .white.opacity(0.035), radius: 6)
+            : ShadowStyle.inner(color: .white.opacity(0.20), radius: 1.5)
         return background {
-            shape.fill(Color(white: 0.082)
-                .shadow(.inner(color: .white.opacity(0.10), radius: 25, y: -6))
-                .shadow(.inner(color: .white.opacity(0.20), radius: 1.5)))
+            shape.fill(Color(white: 0.082).shadow(wash).shadow(rim))
         }
         .clipShape(shape)
         .contentShape(shape)

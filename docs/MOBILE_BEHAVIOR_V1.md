@@ -3,7 +3,8 @@
 ## First run · Time in dots
 
 The iOS introduction uses the six screens in the [Refined example](../product/behavior/onboarding.v1.json).
-A minute becomes half an hour. A daily estimate from 1 to 16 hours colors
+A minute becomes half an hour. “Where do 70 years go?” introduces the lifetime
+grid. A daily estimate from 1 to 16 hours colors
 the corresponding share of 840 calendar months in an illustrative 70 years.
 Eight hours of sleep account for the dim third. A possible reduction uses
 half the daily hours rounded up to a whole hour, with 30 minutes as the
@@ -13,23 +14,89 @@ the difference back to today. Skipping the estimate goes straight to the
 illustrations without suggesting a personal result. No usage data is read
 or stored. Reduce Motion shows the final values and manual illustrations.
 
-This is an iOS presentation change. The Android example still uses the
-original fixed five-hour and 90-minute waking-year comparison. The first
-mode, pairing, sign-in and first session rules stay the same. In particular,
-Meet Zap leads to setup on iOS. The scan comes after saving the mode.
+On iOS, Meet Zap offers How it works and Activate Zap. The unpaired Zap
+tilts relative to the phone's initial position. Warm and white particles
+drift around Zap at different speeds. They follow the tilt more slowly
+than the disc, with the background light moving in the opposite direction.
+Reduce Motion keeps the artwork still. Tapping the disc or Activate Zap starts the
+same flow, centering the disc for the scan and requesting native Screen
+Time access immediately if needed. Approval
+opens the physical pairing scan when the app is active. While the native
+scan sheet is visible, the disc stays centered and the lights keep drifting
+with a soft breathing halo. Backgrounding, Reduce Motion and VoiceOver stop
+this motion. Only a successful
+new scan triggers the connection glow. The particles spiral behind the
+stationary Zap and disappear before the glow. One continuous vibration follows the light to full
+intensity in 80 ms and fades with it over 940 ms. If the animation is
+skipped or continuous haptics are unavailable, the app requests one
+short impact instead. The app plays no connection sound, including in
+the iPhone review build.
+Restoring an existing pairing or returning after an interruption never
+replays the effect. Reduce Motion skips the visual pulse. Denial offers
+a retry or Settings. Existing access skips the permission prompt. Closing
+the video does not start activation. Canceling a scan keeps the user on
+Meet Zap. Pairing does not block anything. The connection animation shows
+only “Your Zap is connected” above the artwork and leads straight to
+sign-in. Zap stays in place through the pulse. The artwork and confirmation
+fade together into the first frame of the welcome film. The expanding
+light never resizes the ring. In iOS setup and onboarding review,
+the centered wordmark stays in place as the film fades in.
+“Welcome to Justnoise” appears above the sign-in options. A silent,
+bundled loop shows what people can do with the time they get back.
+Reduce Motion, VoiceOver, Low Power Mode and playback failures keep the
+first frame still. Returning logins and email forms keep their existing
+backgrounds. This presentation change is specific to iOS.
+A paired installation that lost access
+can recover with an explicit tap. After sign-in, Create your first mode
+opens directly on the app selection for Focus. When authorized, suggested
+apps appear in a vertical list with their iOS icons beside their names.
+Icons stay in place while taps update the checkmarks and local count.
+Browse all apps opens the system picker with those choices selected.
+The picker also works without suggestions and preserves categories and sites.
+Only Save mode with targets commits the selection. Cancel and relaunch
+preserve saved targets. The first-session guide starts blocking with
+another scan, shows a dotted timer and invites the user to test an app.
+While the system scanner is open, the play screen or timer stays in place.
+The first session stays in setup until the end scan. Canceling a scan or
+reading an invalid tag leaves the timer running. Relaunching during the
+same guided session restores the timer. A successful “Scan to end session”
+unblocks the apps, saves the session and finishes onboarding directly on
+Home, without a schedule or rating prompt. Home stays mounted behind
+the first-session guide so its dismissal cannot reveal the active-session
+screen. Closing the guide manually still exposes the live controls. Closing
+before the first start keeps the saved mode associated with setup. Starting
+that mode from Home and ending it with a scan also completes setup.
+When a session clock is available, both the guide and Home disable the end
+action for the first three seconds. A missing clock never blocks recovery.
+Emergency stops and later
+sessions keep their usual completion behavior.
 
-A new draft suggests Focus. Suggestions only set the name. The user must choose
-real targets and save. iOS presents Screen Time consent and the system picker.
-Android uses installed apps, then keeps its dedicated Accessibility disclosure,
-affirmative consent and system settings after pairing. OS permission and NFC
-dialogs stay native. Account providers, email confirmation and recovery follow
-the actual platform responses. Pairing never starts a session. The guide hands
-off to each platform's existing session controls, including emergency access.
-The first session guide starts with a scan prompt, then shows elapsed time and
-invites the user to check a selected app. A canceled or rejected scan keeps
-the current step. When blocking ends the guide closes, even for short sessions.
-Normal completion receipts remain available and cannot restart the guide.
-Completed installations keep their existing state and modes.
+Android keeps its fixed five-hour and 90-minute waking-year comparison,
+mode suggestions and installed app selection before pairing. Its dedicated
+Accessibility disclosure, affirmative consent and system settings follow
+pairing. The Android first-session guide starts with a scan prompt, then
+shows elapsed time and invites the user to check a selected app.
+
+Both platforms use native OS permission and NFC dialogs. Account providers,
+email confirmation and recovery follow the actual platform responses. A
+canceled or rejected start scan keeps the current step. Existing emergency
+access and completion receipts stay available. Completed installations keep
+their existing state and modes.
+
+### Google sign-in on iOS
+
+The iOS sign-in screen and onboarding review use the same AppAuth request
+for Google identity and email only (`openid email`). The app asks for
+online access and disables combining previous grants. If Google reports
+other permissions, the app stops before sending credentials to Supabase.
+The installed app and the local review use separate authorization sessions.
+The Android hosted sign-in flow is a separate adapter.
+
+On a real iPhone, verify sign-in with a new Google account and then an
+account with previous grants. Check what Google requests at sign-in
+separately from existing access listed in Google Account settings. Verify
+cancel, retry, sign-out and sign-in as a different user. Changing a request
+does not revoke a previous grant.
 
 ## Shuffle with Echo on iOS
 
@@ -49,15 +116,34 @@ sketches and reactions work locally. Previously saved Gems remain readable.
 The [iOS contract](../product/behavior/echo-ios/contract.v1.json) describes the
 deck. Android and the existing server API are unchanged.
 
+## iOS launch · Build 125
+
+The iOS launch storyboard shows the chrome glass JustNoise wordmark on
+black from the first frame. It stays centered and 25 points high throughout
+the handoff and reveal. Once the first screen is ready, a single white
+reflection moves along the letter borders while the chrome glass finish
+stays still. The wordmark then fades into the first screen. Reduce Motion
+keeps the same static chrome wordmark and uses only a brief fade.
+VoiceOver and foreground resumes skip the animation. The reveal must never
+expose a previous account or delay access to recovery controls.
+
 ## Focus app cleanup · December 25
 
 Both configurations open the same Zap screen. The timer, manual start, NFC stop,
 Emergency Unzap, app restrictions, schedules and session history remain available.
 On iOS, Home, Schedule and Timeline share a bottom tab bar while idle. Settings
 opens from the gear at the top right of each tab. Swiping the disc still changes
-modes. Idle swipes use light vibration during movement and a selection
+modes. While idle, Zap follows the phone's tilt by up to three degrees
+around a fixed center. Tracking pauses during swipes, scans, overlays,
+backgrounding and active sessions. Reduce Motion and VoiceOver keep it still.
+Reads and retries apply only to the original action and session. A schedule
+taking over during a Start scan must never be stopped by that read.
+On the session summary the actions stay visible while longer content scrolls.
+Idle swipes use light vibration during movement and a selection
 tick when the mode changes. Manual and scheduled starts return to the session, hide the tabs and
-replace Settings with the life preserver. Only confirming Emergency Unzap spends
+replace Settings with the life preserver. Home fades into the timer at full size,
+keeping Zap in place on standard iPhone layouts. Reduce Motion switches immediately.
+Only confirming Emergency Unzap spends
 a token. After the session, the idle screen returns to Home. A day shows the date and protected time. The density rules below
 remain unchanged. No reflection count, journal, weekly review, personality type,
 recording, AI comment or percentage boost is part of the focus flow.
@@ -76,8 +162,11 @@ from a draft preserves the unsaved schedule fields.
 On iOS, the one-time picker starts at the first five-minute slot that leaves
 time to register with Device Activity. If the time expires while the editor is
 open, the user reviews a new date and time before saving. An expired one-off
-needs a new date to run again. A weekly plan can start on the same weekday
-next week. Changing the set of weekdays updates the monitor even if the
+needs a new date to run again. A repeat keeps its chosen local time. If the
+next occurrence is too close to register, show the next eligible date and
+time before saving or re-enabling. The user can change the time instead.
+An already registered start stays in place. A weekly plan can start on the
+same weekday next week. Changing the set of weekdays updates the monitor even if the
 next start stays the same. If saved schedules cannot be read, the app keeps
 the original data, blocks edits and mode deletion, and offers a retry.
 
@@ -93,13 +182,19 @@ Timeline keeps the individual session rows. All-time totals in the year view
 include shorter intervals and count each original Zap. Open the year view
 from the month name.
 
-On iOS the existing 20-minute completion threshold and review policy still apply.
-Short sessions return directly to Zap. The longer summary shows a mode-specific
-illustration, mode and protected duration. Emergency Unzap uses a neutral title
-without artwork. The existing optional schedule offer and Done action remain.
+On iOS, sessions under 20 minutes return directly to Zap. Sessions of at
+least 20 minutes show the mode, protected duration and Done. Regular finishes keep the
+mode illustration, optional schedule offer and existing review policy.
+After Emergency Unzap, Sleep, Rest, Bedtime and Nap keep the same moon
+animation as a regular finish. Reduce Motion keeps the moon still. Other
+emergency finishes omit the illustration. All emergency summaries use
+“Session ended” and offer only Done, with no schedule or rating prompt.
 No weekly or streak prompt follows.
-Older session records retain their original data on append. New records contain
-only the ID, start date, duration and optional mode name. Legacy recordings remain covered by account deletion.
+Older session records retain their original data on append. In addition to ID,
+start date, duration and optional mode name, iOS can store a local mode ID and
+whether a session qualifies as a manual start for repeat suggestions. Missing
+metadata excludes the record from matching and leaves it visible in Timeline.
+Legacy recordings remain covered by account deletion.
 
 No app reminders or scheduled nudges. On iOS, launch cancels the three legacy
 reminder identifiers without requesting notification permission. Schedules use
@@ -200,12 +295,31 @@ The following are **not frozen as v1 product behavior** because current iOS beha
 
 Do not reproduce those implementation details on Android as guesses. Resolve each item with tests and a product decision first. This contract intentionally makes no daylight-saving or time-zone choice yet.
 
+#### iOS schedule entry points
+
+Edit Mode links to schedules by saved mode ID. Include disabled links, apply
+changes by schedule ID and leave unsaved mode edits in place. Creating a mode
+remains separate. An unreadable schedule store requires recovery before editing.
+
+On completion, iOS can suggest a repeat time for the same account and mode after
+three qualifying manual starts on distinct local dates in the seven dates ending
+on the latest start. Count starts within 30 minutes either side of that start
+across midnight. Count durations from 20 minutes to under 24 hours. Exclude
+emergency, setup, review, scheduled and unidentified sessions. Suppress offers
+for an upcoming enabled schedule, missing targets or unreadable storage. Offer
+only one scheduling action. After dismissing a repeat offer, pause offers for
+that mode for seven days. The local matcher suggests a five-minute clock time.
+The user must select weekdays and save. No history or mode details are sent for
+matching. These iOS entry points leave Android and both scheduling engines unchanged.
+
 ### Persistence, account boundaries, and deletion
 
 1. Signed-in identity and local signed-in UI state must reconcile to one authoritative session outcome.
 2. Product data from one account must not appear for a different account on the same device.
 3. Account deletion must either remove or deliberately retain every local and remote data category according to the published policy. Partial cleanup cannot be treated as complete deletion.
 4. Audio capture ownership must be singular: a successful save leaves one owned recording; cancellation and failure remove unowned temporary files.
+
+iOS 127 keeps device-wide setup from 1.1.2 on disk outside the active stores. Users upgrading directly from 1.1.2 recreate modes and schedules. Login, analytics, scheduled uploads and account history cannot establish who created those settings. Only an interrupted migration with an existing account claim can resume for the same authenticated account. Existing account-specific setups remain available to their owners. The monitor requires an active workspace owner before starting a new block. A running session without a known owner keeps its recovery controls until it ends. Verify both idle and running sessions on an upgraded phone.
 
 These are portable safety rules. The concrete cleanup and storage implementations remain native adapters.
 

@@ -70,6 +70,8 @@ final class DeviceActivityMonitorExtension: DeviceActivityMonitor {
             // shield write could otherwise run after an immediate Emergency Unzap.
             return gate.performMutationIfActive {
                 let timestamp = Int(now.timeIntervalSince1970)
+                // A scheduled start must never inherit a manual session's identity.
+                ud.removeObject(forKey: SharedKeys.activeSessionIdKey)
                 ud.set("ext", forKey: SharedKeys.shieldOwnerKey)
                 ud.set(now, forKey: SharedKeys.sessionStartKey)
                 ud.set(timestamp, forKey: SharedKeys.lastApplyEpochKey)

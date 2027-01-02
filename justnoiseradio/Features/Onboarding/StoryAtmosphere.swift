@@ -73,7 +73,7 @@ private struct HookReveal: ViewModifier {
 }
 
 /// The marks use the prototype's 24-unit paths and 52-point tile layout.
-private struct HookTiles: View {
+struct HookTiles: View {
     var body: some View {
         HStack(spacing: 10) {
             tile(Color(red: 0.094, green: 0.467, blue: 0.949), size: 34) { context in
@@ -140,6 +140,8 @@ private struct HookTiles: View {
 struct JNStoryAtmosphere: View {
     let page: JNStoryPage
     let tint: Color
+    var motion: MeetZapMotion?
+    var zapReveal: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
     @State private var start = Date()
@@ -162,6 +164,8 @@ struct JNStoryAtmosphere: View {
                         }
                     }
                 }
+            } else if page == .meet {
+                MeetZapLight(tint: tint, motion: motion, reveal: zapReveal)
             } else {
                 RadialGradient(colors: [tint.opacity(0.21), .clear], center: .top, startRadius: 0, endRadius: 320)
             }
@@ -173,6 +177,30 @@ struct JNStoryAtmosphere: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onChange(of: page, initial: true) { _, _ in start = Date() }
+    }
+}
+
+private struct MeetZapLight: View {
+    let tint: Color
+    let motion: MeetZapMotion?
+    let reveal: Double
+
+    var body: some View {
+        let tilt = motion?.tilt ?? .zero
+        let center = UnitPoint(x: 0.5 - tilt.width * 0.022, y: 1.11 - tilt.height * 0.01)
+        // Before the scan, keep the warm light above Zap and the controls dark.
+        RadialGradient(colors: [ZapSwarm.tint.opacity(0.22), .clear],
+                       center: UnitPoint(x: center.x, y: -0.06 - tilt.height * 0.01),
+                       startRadius: 0, endRadius: 335)
+            .opacity(1 - reveal)
+        RadialGradient(stops: [
+            .init(color: tint.opacity(0.82), location: 0.26),
+            .init(color: tint.opacity(0.29), location: 0.55),
+            .init(color: .clear, location: 1)
+        ], center: center, startRadius: 0, endRadius: 330)
+            .scaleEffect(x: 420.0 / 330, y: 1, anchor: .bottom)
+            .saturation(1.3)
+            .opacity(0.09 + 0.91 * reveal)
     }
 }
 
@@ -211,14 +239,15 @@ private struct JNStoryGrain: View {
     }
 }
 
-private enum StoryLights {
-    private struct Particle {
+enum StoryLights {
+    struct Particle {
         let x = Double.random(in: 0...1)
         let y = Double.random(in: 0...1)
         let phase = Double.random(in: 0...1)
     }
 
-    private static let field = (0..<620).map { _ in Particle() }
+    // The opening icons and Meet Zap draw from the same stable seeds.
+    static let field = (0..<620).map { _ in Particle() }
     static let grain: CGImage? = {
         let side = 160
         let pixels = (0..<(side * side)).map { _ in UInt8(255 * pow(Double.random(in: 0...1), 2)) }
@@ -229,7 +258,13 @@ private enum StoryLights {
     }()
 
     // Cache small glowing sprites so each frame needs just one image draw per point.
-    private static let sprites: [Image] = [0x3f86ff, 0xf0388f, 0xff3b30, 0xff9b3d].map { rgb in
+    private static let sprites = [0x3f86ff, 0xf0388f, 0xff3b30, 0xff9b3d].map(sprite)
+
+    static func sprite(_ rgb: Int) -> Image {
+        Image(uiImage: spriteImage(rgb))
+    }
+
+    static func spriteImage(_ rgb: Int) -> UIImage {
         let r = CGFloat(rgb >> 16) / 255, g = CGFloat((rgb >> 8) & 255) / 255, b = CGFloat(rgb & 255) / 255
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -242,7 +277,7 @@ private enum StoryLights {
             renderer.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
                                                   endCenter: center, endRadius: 24, options: [])
         }
-        return Image(uiImage: image)
+        return image
     }
 
     static func paint(in context: inout GraphicsContext, size: CGSize, time: Double, hook: Bool, still: Bool) {

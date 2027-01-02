@@ -3,6 +3,14 @@ import XCTest
 @testable import justnoiseradio
 
 final class ModeChooserTests: XCTestCase {
+    func testFastSuggestionTogglesKeepOtherAppSelections() {
+        var selected: Set = ["picked in system picker"]
+        for token in ["A", "B", "A", "C", "B", "B"] {
+            SuggestedApp(id: token, name: token).toggle(in: &selected)
+        }
+        XCTAssertEqual(selected, ["picked in system picker", "C", "B"])
+    }
+
     func testReadyRowsSelectByIDIncludingCategoryAndWebsiteOnly() {
         for (apps, categories, sites) in [(1, 0, 0), (0, 2, 0), (0, 0, 1), (2, 1, 3)] {
             let ready = TargetSelectionRule.isValid(applicationCount: apps, categoryCount: categories, websiteCount: sites)

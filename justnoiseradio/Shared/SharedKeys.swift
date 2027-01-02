@@ -7,6 +7,7 @@ enum SharedKeys {
     static let appGroupID           = "group.stilltschoni.Noise"
 
     // 🔗 Cross-process (App ↔ Extension)
+    static let runtimeOwnerKey      = "jn.focus.runtimeOwner.v1"
     static let selectionDataKey     = "jn_active_selection_data"
     static let activeModeIdKey      = "activeModeId"
     static let activeScheduleIdKey  = "activeScheduleId"
@@ -117,7 +118,9 @@ enum FocusSessionTransition {
     }
 
     static func canDeliver(in defaults: UserDefaults, planned: Int, scheduleID: String, now: Date) -> Bool {
+        // A pre-upgrade monitor can wake before the app has opened an account.
         guard canStart(in: defaults),
+              let owner = defaults.string(forKey: SharedKeys.runtimeOwnerKey), UUID(uuidString: owner) != nil,
               planned > 0, defaults.integer(forKey: SharedKeys.plannedStartKey) == planned,
               defaults.string(forKey: SharedKeys.activeScheduleIdKey) == scheduleID else { return false }
         let last = defaults.integer(forKey: SharedKeys.lastApplyEpochKey)

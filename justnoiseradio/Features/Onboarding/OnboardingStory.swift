@@ -1,26 +1,38 @@
 import SwiftUI
 
 struct OnboardingView: View {
+    @EnvironmentObject private var nfcViewModel: NFCViewModel
     @AppStorage(JNOnboarding.pendingKey) private var pendingSetup = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var story = JNStoryProgress()
-    @State private var setup = false
+    @AppStorage("hasCompletedOnboarding") private var completed = false
+
+    // Not persisted. A restored pairing has no new scan to celebrate.
+    @State private var scanTint: Color?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if setup || pendingSetup {
-                FirstModeSetupView {
-                    story.page = .meet
+        if pendingSetup && nfcViewModel.isActivated {
+            ZapConnectionView(tint: scanTint ?? JNStoryIllustrations.tint(for: 0), freshScan: scanTint != nil,
+                              leadsToWelcome: nfcViewModel.historyOwner == nil) {
+                guard nfcViewModel.isActivated else { return }
+                if let owner = nfcViewModel.historyOwner {
+                    UserDefaults.standard.set(true, forKey: FocusWorkspace(owner: owner).key(JNOnboarding.pendingKey))
                     pendingSetup = false
-                    setup = false
                 }
-            } else {
-                JNStoryScreen(story: $story) { setup = true }
+                completed = true
             }
+        } else {
+            NFCActivationView(includeIntroduction: !completed && !pendingSetup,
+                              onScanTint: { scanTint = $0 }, onContinue: { pendingSetup = true })
+                .onAppear {
+                    // Older installations can be waiting at Meet Zap without an activation.
+                    if completed && !nfcViewModel.isActivated {
+                        pendingSetup = true
+                        completed = false
+                    }
+                }
+                .onChange(of: nfcViewModel.isActivated) { _, isPaired in
+                    if isPaired { pendingSetup = true }
+                }
         }
-        .animation(reduced ? nil : JNOnboarding.transition, value: setup)
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -32,7 +44,7 @@ private extension JNStoryPage {
         case .life: "What could I get back?"
         case .reclaim: "Continue"
         case .ideas: "Show me how"
-        case .meet: "Set up my Zap"
+        case .meet: "Activate Zap"
         }
     }
 
@@ -46,18 +58,46 @@ private extension JNStoryPage {
     }
 }
 
+struct JNStoryHeader: View {
+    let back: (() -> Void)?
+    var filmProgress: Double = 0
+
+    var body: some View {
+        ZStack {
+            JustNoiseWordmark.onboarding(filmProgress: filmProgress)
+            if let back {
+                JNBack(action: back)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(height: 52)
+        .padding(.horizontal, 20)
+    }
+}
+
 struct JNStoryScreen: View {
     @Binding var story: JNStoryProgress
+    var isPaired = false
+    var isScanning = false
+    var howItWorks: () -> Void = {}
     let setup: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @State private var motion = MeetZapMotion()
     @State private var settledPage: JNStoryPage?
 
     private var page: JNStoryPage { story.page }
+    private var followsPhone: Bool {
+        page == .meet && !isPaired && !isScanning && enabled && phase == .active && !reduced && !voiceOver
+    }
     private var instant: Bool { reduced || voiceOver || story.returning || settledPage == page }
     private var tint: Color {
         switch page {
         case .reclaim: StoryPalette.green
+        case .meet where !isPaired: ZapSwarm.tint
         case .ideas, .meet: JNStoryIllustrations.tint(for: story.idea)
         default: StoryPalette.coral
         }
@@ -65,10 +105,10 @@ struct JNStoryScreen: View {
 
     var body: some View {
         ZStack {
-            JNStoryAtmosphere(page: page, tint: tint)
+            JNStoryAtmosphere(page: page, tint: tint, motion: motion, zapReveal: isPaired ? 1 : 0)
                 .animation(reduced ? nil : .easeInOut(duration: 0.55), value: tint)
             VStack(spacing: 0) {
-                header
+                JNStoryHeader(back: story.previous == nil ? nil : { story.back() })
                 GeometryReader { geo in
                     ScrollView {
                         content(height: geo.size.height)
@@ -92,30 +132,30 @@ struct JNStoryScreen: View {
         .foregroundStyle(.white)
         .multilineTextAlignment(.center)
         .animation(reduced ? nil : .easeInOut(duration: 0.3), value: page)
-        .onChange(of: page) { _, _ in settledPage = nil }
-        .sensoryFeedback(.selection, trigger: story.hours)
-    }
-
-    private var header: some View {
-        ZStack {
-            Image("jn_intro_logo")
-                .resizable().scaledToFit().frame(width: 92)
-                .foregroundStyle(.white.opacity(0.42))
-                .accessibilityLabel("JustNoise")
-            if story.previous != nil {
-                JNBack { story.back() }
-                    .background(.white.opacity(0.12), in: Circle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: followsPhone) {
+            if followsPhone {
+                await motion.followPhone()
+            } else {
+                withAnimation(reduced || voiceOver ? nil : .easeOut(duration: 0.22)) {
+                    motion.tilt = .zero
+                }
             }
         }
-        .frame(height: 52)
-        .padding(.horizontal, 20)
+        .onChange(of: page) { _, _ in settledPage = nil }
+        .sensoryFeedback(.selection, trigger: story.hours)
     }
 
     private var footer: some View {
         let disabled = page == .hours && story.example == nil
         return VStack(spacing: 4) {
-            Button(page.action) {
+            if page == .meet {
+                Button(action: howItWorks) {
+                    Label("How it works", systemImage: "play.circle")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            Button(page == .meet && isPaired ? "Continue" : page.action) {
                 if page == .meet { setup() } else { story.advance() }
             }
             .buttonStyle(JNPrimaryButton())
@@ -124,7 +164,7 @@ struct JNStoryScreen: View {
             if page == .hook || page == .hours {
                 Button(page == .hook ? "Skip intro" : "Skip") { story.skip() }
                     .frame(minHeight: 44)
-            } else if page == .meet {
+            } else if page == .meet && !isPaired {
                 Link("I don’t have a Zap yet", destination: URL(string: "https://justnoise.shop/pages/the-zap")!)
                     .frame(minHeight: 44)
             }
@@ -195,17 +235,19 @@ struct JNStoryScreen: View {
                     .font(.title.bold()).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
                     .jnAppear()
-                Text("Tap Zap to block the apps you choose.")
-                    .font(.subheadline).foregroundStyle(JNOnboarding.secondary)
-                    .padding(.top, 6)
-                    .jnAppear(0.16)
-                Spacer(minLength: 30)
-                JNStoryZapArtwork(tint: tint)
-                    .frame(maxWidth: min(342, max(220, height * 0.63)))
+                Spacer(minLength: 12)
+                MeetZapDisc(tint: tint, motion: motion, isPaired: isPaired, isScanning: isScanning, activate: setup)
+                    .overlay { if !isPaired && !isScanning { JNScanHint() } }
+                    .frame(maxWidth: min(342, max(196, height - (isPaired ? 134 : 96))))
                     .jnAppear(0.25)
-                Spacer(minLength: 16)
+                Spacer(minLength: 12)
+                if isPaired {
+                    Text("Your Zap is already connected.")
+                        .font(.subheadline).foregroundStyle(JNOnboarding.secondary)
+                        .jnAppear(0.45)
+                }
             }
-            .padding(.top, 32)
+            .padding(.top, height < 460 ? 16 : 32)
             .frame(minHeight: height, alignment: .top)
         }
     }
@@ -230,6 +272,73 @@ struct JNStoryScreen: View {
     }
 }
 
+/// Keep the target fixed through the small shifts of the mesh. The particles
+/// and empty corners are decorative, and remain available for scrolling.
+struct MeetZapDisc: View {
+    let tint: Color
+    let motion: MeetZapMotion
+    let isPaired: Bool
+    var isScanning = false
+    let activate: () -> Void
+
+    var body: some View {
+        JNStoryZapArtwork(tint: tint, tilt: motion.tilt, showsSwarm: !isPaired, isScanning: isScanning)
+            .overlay {
+                if !isPaired {
+                    GeometryReader { area in
+                        let diameter = min(area.size.width, area.size.height) * 0.65
+                        Button(action: activate) {
+                            Color.clear.frame(width: diameter, height: diameter).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .position(x: area.size.width / 2, y: area.size.height / 2)
+                        .accessibilityHidden(true) // The footer already announces Activate Zap.
+                    }
+                }
+            }
+    }
+}
+
+/// Approach the lower edge of Zap with the top of the phone, as in Refined.
+private struct JNScanHint: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var start = Date()
+
+    var body: some View {
+        GeometryReader { area in
+            let scale = min(area.size.width, area.size.height) / 342
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduced || scenePhase != .active)) { frame in
+                let elapsed = max(0, frame.date.timeIntervalSince(start) - 0.9)
+                let t = reduced ? 0.5 : elapsed.truncatingRemainder(dividingBy: 3.4) / 3.4
+                let visible = min(1, min(t, 1 - t) / 0.28)
+                let alpha = visible * visible * (3 - 2 * visible)
+                let move = (1 - alpha) * (t < 0.5 ? 46 : 14)
+                phone
+                    .opacity(alpha)
+                    .scaleEffect(scale)
+                    .position(x: area.size.width / 2, y: area.size.height / 2 + (145 + move) * scale)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var phone: some View {
+        RoundedRectangle(cornerRadius: 20)
+            .fill(Color(white: 0.106).opacity(0.95))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.8), lineWidth: 2) }
+            .frame(width: 84, height: 150)
+            .overlay(alignment: .top) {
+                Capsule().fill(.white.opacity(0.8)).frame(width: 22, height: 6).padding(.top, 10)
+            }
+            .mask(LinearGradient(colors: [.white, .clear],
+                                 startPoint: UnitPoint(x: 0.5, y: 0.3),
+                                 endPoint: UnitPoint(x: 0.5, y: 0.68)))
+    }
+}
+
 private enum StoryPalette {
     static let coral = Color(red: 1, green: 0.6, blue: 0.475)
     static let green = Color(red: 0.44, green: 0.992, blue: 0.737)
@@ -240,6 +349,7 @@ private struct JNLifetimeScene: View {
     let example: JNStoryMath
     let reclaim: Bool
     let instant: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
     @State private var start = Date()
     @State private var showingReturn = false
@@ -252,11 +362,21 @@ private struct JNLifetimeScene: View {
         VStack(spacing: 0) {
             // Reserve both title heights so the colored months stay put.
             ZStack {
-                HStack(spacing: 12) {
-                    Text("Imagine")
-                    Text(verbatim: String(JNStoryMath.years))
-                        .font(ZapTimerFont.font(size: 72))
-                    Text("years")
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        Text("Where do \(JNStoryMath.years) years go?")
+                    } else {
+                        HStack(spacing: 8) {
+                            Text("Where do")
+                            Text(verbatim: String(JNStoryMath.years))
+                                .font(ZapTimerFont.font(size: 72))
+                            Text("years go?")
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Where do \(JNStoryMath.years) years go?")
+                    }
                 }
                 .opacity(reclaim ? 0 : 1).accessibilityHidden(reclaim)
                 VStack(spacing: 0) {

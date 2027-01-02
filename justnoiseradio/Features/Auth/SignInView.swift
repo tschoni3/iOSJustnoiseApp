@@ -1,5 +1,4 @@
 import AuthenticationServices
-import GoogleSignIn
 import Supabase
 import SwiftUI
 
@@ -25,7 +24,19 @@ enum AccountStep: Hashable {
 struct SignInView: View {
     private let isInitialSetup: Bool
     @EnvironmentObject private var manager: SupabaseManager
+    @State private var googleSignIn = GoogleSignInFlow()
+    #if JN_FIRST_SESSION_REVIEW
+    @Environment(\.onboardingReviewLogin) private var reviewLogin
+    private var isReview: Bool { reviewLogin != nil }
+    private var loginClient: AuthClient { reviewLogin?.auth ?? manager.client.auth }
+    private var googleFlow: GoogleSignInFlow { reviewLogin?.googleSignIn ?? googleSignIn }
+    #else
+    private let isReview = false
+    private var loginClient: AuthClient { manager.client.auth }
+    private var googleFlow: GoogleSignInFlow { googleSignIn }
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var page: AccountStep
     @State private var verifyOrigin: AccountStep = .signup
     @State private var signupOrigin: AccountStep = .connected
@@ -42,6 +53,14 @@ struct SignInView: View {
         _page = State(initialValue: .entry(isInitialSetup: isInitialSetup))
     }
 
+    #if DEBUG
+    init(previewingSignupFrom origin: AccountStep) {
+        self.isInitialSetup = origin == .connected
+        _page = State(initialValue: .signup)
+        _signupOrigin = State(initialValue: origin)
+    }
+    #endif
+
     private var backDestination: AccountStep? {
         switch page {
         case .connected: nil
@@ -54,13 +73,28 @@ struct SignInView: View {
     }
 
     var body: some View {
-        let tint = page.isConfirmation || page == .connected ? AccountTone.aqua : AccountTone.iris
-        AccountScreen(tint: tint, back: backDestination.map { destination in { move(to: destination) } }) {
-            switch page {
-            case .connected: connected
-            case .login, .signup: credentials
-            case .verify, .sent: inbox
-            case .reset: reset
+        let isForm = page == .login || page == .signup
+        let tint = isForm || page.isConfirmation || page == .connected ? AccountTone.aqua : AccountTone.iris
+        ScrollViewReader { scroll in
+            AccountScreen(tint: tint, back: backDestination.map { destination in { move(to: destination) } },
+                          credentials: isForm, welcome: page == .connected) {
+                switch page {
+                case .connected: connected
+                case .login, .signup: credentials
+                case .verify, .sent: inbox
+                case .reset: reset
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { oldHeight, height in
+                // iOS only scrolls the caret into view. Keep the whole control above the keyboard.
+                guard isForm, height < oldHeight, emailFocused || passwordFocused else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    if height >= 254 && typeSize <= .large {
+                        scroll.scrollTo(FormAnchor.submit, anchor: .bottom)
+                    } else {
+                        scroll.scrollTo(FormAnchor.fields, anchor: UnitPoint(x: 0.5, y: 0.38))
+                    }
+                }
             }
         }
         .id(page)
@@ -75,11 +109,8 @@ struct SignInView: View {
         } message: {
             Text(verbatim: message ?? "")
         }
-        .onOpenURL { url in
-            if url.scheme?.hasPrefix("com.googleusercontent.apps.") == true {
-                _ = GIDSignIn.sharedInstance.handle(url)
-            }
-        }
+        .onOpenURL { url in googleFlow.resume(with: url) }
+        .onDisappear { googleFlow.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: .jnPasswordDidChange)) { _ in
             move(to: .login)
         }
@@ -88,79 +119,88 @@ struct SignInView: View {
     private var connected: some View {
         Group {
             Spacer(minLength: 18)
-            JNOnboardingOrbit(tint: AccountTone.aqua)
-                .frame(width: 210, height: 210)
-                .overlay {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 58, weight: .medium))
-                        .foregroundStyle(AccountTone.aqua)
-                }
-                .accessibilityHidden(true)
-                .jnAppear()
-            AccountHeading("Zap connected.", body: "Nothing’s blocked yet.\nSign up or log in to finish setup.")
-                .padding(.top, 24)
-            Spacer(minLength: 28)
+            AccountHeading("Welcome to Justnoise")
+                .lineLimit(typeSize <= .large ? 1 : nil)
+                .padding(.bottom, 20)
             providers.jnAppear(0.32)
-            AccountAction("Continue with email") { move(to: .signup) }
+            AccountAction("Continue with email") { move(to: isReview ? .login : .signup) }
                 .padding(.top, 12)
-            AccountLink("Log in") { move(to: .login) }
-                .padding(.top, 8)
-            policies.padding(.top, 14)
+            if !isReview {
+                AccountLink("Log in") { move(to: .login) }
+                    .padding(.top, 8)
+                    .jnAppear(0.44)
+            }
+            policies.padding(.top, 14).jnAppear(0.44)
         }
     }
 
+    private enum FormAnchor { case fields, submit }
+
     @ViewBuilder private var credentials: some View {
-        if page == .signup {
-            Spacer(minLength: 16)
-            AccountEmblem(symbol: "envelope")
-            AccountHeading("Create your account", body: "Use your email to sign up.")
-                .padding(.top, 30)
-            Spacer(minLength: 30)
-        } else {
-            Spacer(minLength: 16)
-            AccountHeading("Log in")
-            providers.padding(.top, 32)
-            HStack(spacing: 16) {
-                Rectangle().fill(.white.opacity(0.20)).frame(height: 1)
+        let signup = page == .signup
+        Spacer(minLength: 8)
+        Text(signup ? "Create your account" : "Welcome back")
+            .font(.title.bold())
+            .tracking(-0.9)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 16).frame(maxHeight: 30)
+
+        if !signup {
+            providers
+            Spacer(minLength: 10).frame(maxHeight: 20)
+            HStack(spacing: 14) {
+                Rectangle().fill(.white.opacity(0.16)).frame(height: 1)
                 Text("or use email").font(.footnote).foregroundStyle(AccountTone.detail)
-                    .fixedSize(horizontal: true, vertical: false)
-                Rectangle().fill(.white.opacity(0.20)).frame(height: 1)
+                    .layoutPriority(1)
+                Rectangle().fill(.white.opacity(0.16)).frame(height: 1)
             }
-            .padding(.vertical, 22)
+            Spacer(minLength: 10).frame(maxHeight: 20)
         }
 
-        credentialFields
-
-        if page == .signup {
+        VStack(spacing: 12) {
+            AccountField(title: "Email", value: $email, kind: .username, submitLabel: .next,
+                         submit: { passwordFocused = true }, focus: $emailFocused, inline: true)
+            AccountField(title: "Password", value: $password, kind: signup ? .newPassword : .password,
+                         submit: submitCredentials, focus: $passwordFocused, inline: true)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .id(FormAnchor.fields)
+        if signup {
             Text("Use at least 6 characters.")
                 .font(.footnote)
                 .foregroundStyle(AccountTone.detail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 10)
-            Spacer(minLength: 26)
-            AccountLink("Already have an account? Log in") { move(to: .login) }
-            AccountAction("Create account", action: submitCredentials).padding(.top, 14)
-        } else {
+        } else if !isReview {
             AccountLink("Forgot password?") { move(to: .reset) }
-                .foregroundStyle(AccountTone.iris)
+                .foregroundStyle(AccountTone.detail)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 4)
-            Spacer(minLength: 4)
-            AccountLink("New here? Create an account") { move(to: .signup) }
-            AccountAction("Log in", action: submitCredentials).padding(.top, 14)
+                .padding(.top, 2)
         }
-        if !isInitialSetup { policies.padding(.top, 8) }
-    }
 
-    private var credentialFields: some View {
-        Group {
-            AccountField(title: "Email", value: $email, kind: .username, submitLabel: .next,
-                         submit: { passwordFocused = true }, focus: $emailFocused)
-            AccountField(title: "Password", value: $password,
-                         kind: page == .signup ? .newPassword : .password,
-                         submit: submitCredentials, focus: $passwordFocused)
-                .padding(.top, 20)
+        Spacer(minLength: 12)
+        Button(signup ? "Create account" : "Log in", action: submitCredentials)
+            .buttonStyle(JNPrimaryButton())
+            // Leave room for the bottom safe area when scrolling up to the keyboard.
+            .padding(.bottom, emailFocused || passwordFocused ? 36 : 10)
+            .id(FormAnchor.submit)
+            .padding(.bottom, typeSize.isAccessibilitySize ? 6 : 0)
+        if !isReview {
+            Button { move(to: signup ? .login : .signup) } label: {
+                Text(signup ? "Already have an account? **Log in**" : "New here? **Create an account**")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, typeSize.isAccessibilitySize ? 12 : 0)
         }
+        if !isInitialSetup { policies }
     }
 
     private var reset: some View {
@@ -223,7 +263,8 @@ struct SignInView: View {
     }
 
     private var providers: some View {
-        VStack(spacing: 12) {
+        let height: CGFloat = page == .login ? 48 : 56
+        return VStack(spacing: 12) {
             SignInWithAppleButton(.continue) { request in
                 request.requestedScopes = [.email, .fullName]
             } onCompletion: { result in
@@ -234,18 +275,33 @@ struct SignInView: View {
                         message = String(localized: "Apple couldn’t sign you in. Please try again.")
                         return
                     }
-                    try await manager.client.auth.signInWithIdToken(
+                    try await loginClient.signInWithIdToken(
                         credentials: .init(provider: .apple, idToken: idToken)
                     )
                 }
             }
             .signInWithAppleButtonStyle(.black)
-            .frame(height: 56)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .clipShape(Capsule())
             .overlay(Capsule().strokeBorder(.white.opacity(0.24)).allowsHitTesting(false))
 
             Button {
-                perform { try await GoogleSignInManager.shared.signIn() }
+                perform {
+                    // Choose the client before presenting Google. A dismissed
+                    // review must never fall through to the installed account.
+                    #if JN_FIRST_SESSION_REVIEW
+                    if let reviewLogin {
+                        guard !reviewLogin.closed,
+                              let credentials = try await reviewLogin.googleSignIn.authorize(privateSession: true)
+                        else { return }
+                        try await reviewLogin.exchangeGoogleIDToken(credentials)
+                        return
+                    }
+                    #endif
+                    let auth = manager.client.auth
+                    guard let credentials = try await googleSignIn.authorize(privateSession: false) else { return }
+                    try await auth.signInWithIdToken(credentials: credentials)
+                }
             } label: {
                 HStack(spacing: 10) {
                     Image("google_icon").resizable().frame(width: 20, height: 20)
@@ -256,7 +312,7 @@ struct SignInView: View {
                 }
                 .padding(.vertical, 12)
                 .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 56)
+                .frame(maxWidth: .infinity, minHeight: height)
                 .background(Color(white: 0.095), in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.15)))
                 .contentShape(Capsule())
@@ -266,13 +322,15 @@ struct SignInView: View {
     }
 
     private var policies: some View {
-        HStack(spacing: 12) {
-            Link(destination: URL(string: "https://store.justnoise.shop/policies/terms-of-service")!) {
-                Text("Terms of Use").underline().frame(minHeight: 44)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                terms
+                Text("·").accessibilityHidden(true)
+                privacy
             }
-            Text("·").accessibilityHidden(true)
-            Link(destination: URL(string: "https://store.justnoise.shop/policies/privacy-policy")!) {
-                Text("Privacy Policy").underline().frame(minHeight: 44)
+            VStack(spacing: 4) {
+                terms
+                privacy
             }
         }
         .tint(AccountTone.detail)
@@ -280,8 +338,21 @@ struct SignInView: View {
         .font(.footnote)
     }
 
+    private var terms: some View {
+        Link(destination: HelpLink.terms) {
+            Text("Terms of Use").underline().frame(minHeight: 44)
+        }
+    }
+
+    private var privacy: some View {
+        Link(destination: HelpLink.privacy) {
+            Text("Privacy Policy").underline().frame(minHeight: 44)
+        }
+    }
+
     // Only the app's AuthSessionStore advances an authenticated user to Home.
     private func move(to next: AccountStep) {
+        guard !isReview || next == .connected || next == .login else { return }
         emailFocused = false
         passwordFocused = false
         message = nil
@@ -337,7 +408,7 @@ struct SignInView: View {
                 if response.session == nil { move(to: .verify) }
             } else {
                 // A confirmation tap must prove the session, even after returning from Mail.
-                try await manager.client.auth.signIn(email: email, password: password)
+                try await loginClient.signIn(email: email, password: password)
             }
         }
     }
@@ -353,11 +424,13 @@ struct SignInView: View {
             defer { pending = false }
             do {
                 try await action()
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                return
             } catch let error as ASAuthorizationError where error.code == .canceled {
                 return
-            } catch let error as GIDSignInError where error.code == .canceled {
-                return
-            } catch let error as AuthError where error.errorCode == .emailNotConfirmed && page == .login {
+            } catch GoogleSignInFlow.Failure.unexpectedPermissions {
+                message = String(localized: "JustNoise only needs your Google identity and email. Google returned different permissions. Try another sign-in method.")
+            } catch let error as AuthError where error.errorCode == .emailNotConfirmed && page == .login && !isReview {
                 move(to: .verify)
             } catch let error as AuthError where error.errorCode == .emailNotConfirmed {
                 message = String(localized: "Open the link in your email first, then try again.")
@@ -375,59 +448,6 @@ struct SignInView: View {
     }
 }
 
-// MARK: - Google Sign In Manager
-@MainActor
-private final class GoogleSignInManager {
-    static let shared = GoogleSignInManager()
-
-    func signIn() async throws {
-        guard let windowScene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
-              let presentingVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
-            throw NSError(domain: "GoogleSignIn", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "No presenting view controller found."])
-        }
-
-        // The app target already supplies its client ID and return scheme via Info.plist.
-        guard let id = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String else {
-            throw URLError(.badServerResponse)
-        }
-        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: id)
-        let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presentingVC)
-        guard let idToken = result.user.idToken?.tokenString else {
-            throw NSError(domain: "GoogleSignIn", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "No idToken found."])
-        }
-
-        let accessToken = result.user.accessToken.tokenString
-        let nonce = decodeNonce(from: idToken)
-
-        try await SupabaseManager.shared.client.auth.signInWithIdToken(
-            credentials: .init(
-                provider: .google,
-                idToken: idToken,
-                accessToken: accessToken,
-                nonce: nonce
-            )
-        )
-
-    }
-
-    private func decodeNonce(from idToken: String) -> String? {
-        let segments = idToken.split(separator: ".")
-        guard segments.count > 1 else { return nil }
-        let payloadSegment = segments[1]
-        var base64String = String(payloadSegment)
-        let remainder = base64String.count % 4
-        if remainder > 0 {
-            base64String = base64String.padding(toLength: base64String.count + 4 - remainder, withPad: "=", startingAt: 0)
-        }
-        guard let data = Data(base64Encoded: base64String),
-              let json = try? JSONSerialization.jsonObject(with: data, options: []),
-              let dict = json as? [String: Any] else { return nil }
-        return dict["nonce"] as? String
-    }
-}
-
 #Preview("After pairing") {
     SignInView(isInitialSetup: true)
         .environmentObject(SupabaseManager.shared)
@@ -437,3 +457,10 @@ private final class GoogleSignInManager {
     SignInView()
         .environmentObject(SupabaseManager.shared)
 }
+
+#if DEBUG
+#Preview("Create account") {
+    SignInView(previewingSignupFrom: .login)
+        .environmentObject(SupabaseManager.shared)
+}
+#endif

@@ -17,9 +17,13 @@ struct IdleZapHome: View {
     let scan: () -> Void
     let startWithoutScan: () -> Void
     let selectApps: (UUID) -> Void
+    var allowsTilt = true
+    @State var motion = MeetZapMotion()
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.layoutDirection) private var direction
     @GestureState private var dragPosition: CGFloat?
     @State private var haptics = ZapHaptics()
@@ -37,6 +41,16 @@ struct IdleZapHome: View {
         return dragPosition == nil
             ? .spring(response: 0.34, dampingFraction: 0.88, blendDuration: 0.08)
             : HomeModeSwipe.tracking
+    }
+
+    private enum TiltState: Equatable {
+        case paused, following(UUID?)
+    }
+
+    private var tiltState: TiltState {
+        guard allowsTilt, enabled, scenePhase == .active, !reduceMotion, !voiceOver,
+              dragPosition == nil else { return .paused }
+        return .following(selectedID)
     }
 
     enum StartAction: Equatable {
@@ -78,7 +92,7 @@ struct IdleZapHome: View {
                 panelContents
                 ScrollView { panelContents }
             }
-            .mainTabPanel()
+            .mainTabPanel(softEdge: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
             .simultaneousGesture(swipe, isEnabled: authorized && selectedIndex != nil && modes.count > 1)
             .onChange(of: dragPosition) { old, new in
@@ -107,6 +121,16 @@ struct IdleZapHome: View {
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
         .background(Color(white: 0.043).ignoresSafeArea())
+        .task(id: tiltState) {
+            // One sensor for both panel layouts. Recalibrate after the carousel
+            // settles so a swipe never becomes part of the next resting pose.
+            withAnimation(reduceMotion || voiceOver ? nil : .easeOut(duration: 0.16)) {
+                motion.tilt = .zero
+            }
+            guard tiltState != .paused else { return }
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            await motion.followPhone()
+        }
     }
 
     private var panelContents: some View {
@@ -203,7 +227,8 @@ struct IdleZapHome: View {
 
     private func zap(diameter: CGFloat) -> some View {
         HomeZapArt(position: position, count: modes.count, diameter: diameter,
-                   illuminated: startAction == .scan, reduceMotion: reduceMotion)
+                   illuminated: startAction == .scan, reduceMotion: reduceMotion, tilt: motion.tilt,
+                   softHalo: true)
             .animation(slide, value: position)
             .scaleEffect(pressing && !reduceMotion ? 0.965 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: pressing)

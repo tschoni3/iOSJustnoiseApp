@@ -1,8 +1,48 @@
 import Combine
+import UIKit
 import XCTest
 @testable import justnoiseradio
 
 final class FocusAppConfigurationTests: XCTestCase {
+    @MainActor
+    func testLaunchUsesTheAppWordmarkAtTheCenterOfEveryScreenSize() throws {
+        let name = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UILaunchStoryboardName") as? String)
+        _ = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "storyboardc"))
+        let storyboard = UIStoryboard(name: name, bundle: .main)
+        let controller = try XCTUnwrap(storyboard.instantiateInitialViewController())
+        let view = try XCTUnwrap(controller.view)
+        let logo = try XCTUnwrap(view.subviews.compactMap { $0 as? UIImageView }.first)
+        let expected = try XCTUnwrap(UIImage(named: JustNoiseWordmark.launchAsset))
+        // Storyboard decoding and asset lookup may create distinct UIImage
+        // instances. Compare the artwork at the same size and scale.
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 126, height: 25))
+        func artwork(_ image: UIImage) -> Data {
+            renderer.pngData { _ in
+                image.draw(in: CGRect(x: 0, y: 0, width: 126, height: 25))
+            }
+        }
+        let actual = try XCTUnwrap(logo.image)
+        XCTAssertEqual(artwork(actual), artwork(expected))
+        XCTAssertNotEqual(actual.renderingMode, .alwaysTemplate)
+        XCTAssertEqual(logo.contentMode, .scaleAspectFit)
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 393, height: 852),
+                     CGSize(width: 440, height: 956)] {
+            view.frame = CGRect(origin: .zero, size: size)
+            view.layoutIfNeeded()
+            XCTAssertEqual(logo.center.x, view.bounds.midX, accuracy: 0.5)
+            XCTAssertEqual(logo.center.y, view.bounds.midY, accuracy: 0.5)
+            XCTAssertEqual(logo.bounds.height, 25, accuracy: 0.5)
+            XCTAssertEqual(logo.bounds.width, 25 * expected.size.width / expected.size.height, accuracy: 0.5)
+        }
+        let screenshot = UIGraphicsImageRenderer(bounds: view.bounds).image { context in
+            view.layer.render(in: context.cgContext)
+        }
+        let attachment = XCTAttachment(image: screenshot, quality: .original)
+        attachment.name = "launch-wordmark"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testLiveTimerAndOptInDictationConfiguration() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
         XCTAssertEqual(info["NSSupportsLiveActivities"] as? Bool, true)
@@ -328,6 +368,11 @@ final class FocusSessionTransitionTests: XCTestCase {
             FocusSessionTransition.canDeliver(in: defaults, planned: planned, scheduleID: id, now: date)
         }
         defaults.set(planned, forKey: SharedKeys.plannedStartKey)
+        defaults.set(id, forKey: SharedKeys.activeScheduleIdKey)
+        XCTAssertFalse(mayDeliver(now))
+        defaults.set("invalid", forKey: SharedKeys.runtimeOwnerKey)
+        XCTAssertFalse(mayDeliver(now))
+        defaults.set(UUID().uuidString, forKey: SharedKeys.runtimeOwnerKey)
         defaults.set(UUID().uuidString, forKey: SharedKeys.activeScheduleIdKey)
         XCTAssertFalse(mayDeliver(now))
         defaults.set(id, forKey: SharedKeys.activeScheduleIdKey)
@@ -369,12 +414,18 @@ final class FocusSessionTransitionTests: XCTestCase {
         defaults.set(true, forKey: SharedKeys.isAppsBlockedKey)
         defaults.set(scheduled.id.uuidString, forKey: SharedKeys.activeModeIdKey)
         defaults.set(Date().addingTimeInterval(3600), forKey: SharedKeys.sessionStartKey)
+        defaults.set("original", forKey: SharedKeys.activeSessionIdKey)
         model.restoreBlockingState(from: defaults)
         XCTAssertTrue(model.isAppsBlocked)
         XCTAssertEqual(model.selectedMode, scheduled)
         XCTAssertEqual(model.elapsedTime, 0)
+        XCTAssertFalse(model.hasSessionClock)
+        XCTAssertEqual(model.currentSessionId, "original")
+        defaults.removeObject(forKey: SharedKeys.activeSessionIdKey)
         defaults.removeObject(forKey: SharedKeys.sessionStartKey)
         model.restoreBlockingState(from: defaults)
         XCTAssertTrue(model.isAppsBlocked)
+        XCTAssertFalse(model.hasSessionClock)
+        XCTAssertNil(model.currentSessionId)
     }
 }

@@ -72,33 +72,51 @@ enum DeviceActivityBridge {
     static func nextFireDate(
         for schedule: Schedule, now: Date, calendar: Calendar = .current, registeredIn suite: UserDefaults? = nil
     ) -> Date? {
+        if !schedule.repeatWeekdays.isEmpty {
+            return nextRepeat(for: schedule, now: now, calendar: calendar, registeredIn: suite)?.fire
+        }
+
+        // A one-off expires at its selected minute, even when re-enabled on a later day.
+        guard let candidate = calendar.dateInterval(of: .minute, for: schedule.date)?.start,
+              candidate > now else { return nil }
         let earliest = now.addingTimeInterval(minLeadSeconds)
-        func start(for candidate: Date) -> Date? {
-            guard candidate > now else { return nil }
-            // Only a new registration needs lead time. Opening the app must not postpone an armed start.
-            if candidate >= earliest { return candidate }
-            if let suite, registrationMatches(schedule, fire: candidate, in: suite) { return candidate }
-            guard let minute = calendar.dateInterval(of: .minute, for: earliest) else { return nil }
-            let rounded = earliest == minute.start ? minute.start : minute.end
-            return calendar.isDate(rounded, inSameDayAs: candidate) ? rounded : nil
-        }
+        if candidate >= earliest { return candidate }
+        if let suite, registrationMatches(schedule, fire: candidate, in: suite) { return candidate }
+        guard let minute = calendar.dateInterval(of: .minute, for: earliest) else { return nil }
+        let rounded = earliest == minute.start ? minute.start : minute.end
+        return calendar.isDate(rounded, inSameDayAs: candidate) ? rounded : nil
+    }
 
-        if schedule.repeatWeekdays.isEmpty {
-            // A one-off expires at its selected minute, even when re-enabled on a later day.
-            guard let minute = calendar.dateInterval(of: .minute, for: schedule.date) else { return nil }
-            return start(for: minute.start)
-        }
-
+    // A repeating Device Activity interval uses the same clock time on every day.
+    // Rounding just the first occurrence would also move all later starts.
+    static func nextRepeat(
+        for schedule: Schedule, now: Date, calendar: Calendar, registeredIn suite: UserDefaults?,
+        leadTime: TimeInterval = minLeadSeconds
+    ) -> (fire: Date, skipped: Bool)? {
+        let earliest = now.addingTimeInterval(leadTime)
         let allowed = Set(schedule.repeatWeekdays)
         let hour = calendar.component(.hour, from: schedule.date)
         let minute = calendar.component(.minute, from: schedule.date)
-        // If today's only selected time has passed, the next match is seven local days away.
-        for offset in 0...7 {
+        var skipped = false
+        // A close midnight can put the next match eight dates away. Allow one
+        // more week if that local minute does not exist on a spring clock change.
+        for offset in 0...15 {
             guard let day = calendar.date(byAdding: .day, value: offset, to: now),
                   allowed.contains(calendar.component(.weekday, from: day)),
                   let candidate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
-                  let fire = start(for: candidate) else { continue }
-            return fire
+                  candidate > now else { continue }
+            guard calendar.isDate(candidate, inSameDayAs: day),
+                  calendar.component(.hour, from: candidate) == hour,
+                  calendar.component(.minute, from: candidate) == minute else {
+                skipped = true
+                continue
+            }
+            if candidate < earliest,
+               suite.map({ registrationMatches(schedule, fire: candidate, in: $0) }) != true {
+                skipped = true
+                continue
+            }
+            return (candidate, skipped)
         }
         return nil
     }
@@ -172,12 +190,15 @@ enum DeviceActivityBridge {
         center.stopMonitoring([JNActivityName.interval])
 
         let suite = JNShared.suite
+        clearArmMarkers(in: suite)
+        suite.synchronize()
+    }
+
+    private static func clearArmMarkers(in suite: UserDefaults) {
         suite.removeObject(forKey: SharedKeys.plannedStartKey)
         suite.removeObject(forKey: SharedKeys.activeScheduleIdKey)
         suite.removeObject(forKey: SharedKeys.allowedWeekdaysKey)
         suite.removeObject(forKey: SharedKeys.lastApplyEpochKey)
-        suite.synchronize()
-
     }
 
     // MARK: - Coordinator: pick & arm the earliest upcoming enabled schedule
@@ -308,7 +329,26 @@ enum DeviceActivityBridge {
 
     // MARK: Manual stop for a specific schedule (used when explicitly disabling)
     static func stop(scheduleId: UUID) {
-        clearArmMarkersAndStop()
-        BRIDGE_LOG.info("DISARM schedule=\(scheduleId.uuidString, privacy: .public)")
+        stop(scheduleId: scheduleId, in: JNShared.suite) {
+            DeviceActivityCenter().stopMonitoring([JNActivityName.interval])
+        }
+    }
+
+    static func stop(scheduleId: UUID, in suite: UserDefaults, stopMonitoring: () -> Void) {
+        // Check the ID on the same queue that can replace the single registration.
+        withQueueState {
+            guard suite.string(forKey: SharedKeys.activeScheduleIdKey) == scheduleId.uuidString else { return }
+            // Device Activity can call the extension. Never hold the session lock across this call.
+            stopMonitoring()
+            FocusSessionTransition.coordinated(in: suite) {
+                guard suite.string(forKey: SharedKeys.activeScheduleIdKey) == scheduleId.uuidString else { return }
+                clearArmMarkers(in: suite)
+                // A manual session may be using the same mode slot while an alarm is armed.
+                guard !suite.bool(forKey: SharedKeys.isAppsBlockedKey) else { return }
+                suite.removeObject(forKey: SharedKeys.selectionDataKey)
+                suite.removeObject(forKey: SharedKeys.activeModeIdKey)
+            }
+            BRIDGE_LOG.info("DISARM schedule=\(scheduleId.uuidString, privacy: .public)")
+        }
     }
 }

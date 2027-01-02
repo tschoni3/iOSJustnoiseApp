@@ -64,7 +64,8 @@ struct ModeEditor: View {
     let cancel: () -> Void
     let save: () -> Void
     var delete: (() -> Void)? = nil
-    @State private var suggestions: [ApplicationToken] = []
+    var scheduleMode: SavedModeReference? = nil
+    @State private var suggestions: [SuggestedApp<ApplicationToken>] = []
 
     private var isSaveDisabled: Bool {
         name.trimmingCharacters(in: .whitespaces).isEmpty || !selection.hasBlockingTargets
@@ -95,6 +96,9 @@ struct ModeEditor: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("Select apps to block")
                         SuggestedAppsSection(selection: $selection, suggestions: suggestions)
+                        if let scheduleMode {
+                            ModeScheduleRow(reference: scheduleMode, draftHasTargets: selection.hasBlockingTargets)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 28)

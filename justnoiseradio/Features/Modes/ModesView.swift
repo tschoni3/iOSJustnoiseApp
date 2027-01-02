@@ -270,34 +270,34 @@ struct BlockedAppsCard: View {
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 16)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(Array(selection.applicationTokens), id: \.self) { token in
-                        lockedIcon(Label(token))
-                    }
-                    ForEach(Array(selection.categoryTokens), id: \.self) { token in
-                        if embeddedInRow {
-                            lockedItem(Label(token), symbol: "square.grid.2x2.fill")
-                        } else {
-                            lockedIcon(Label(token))
-                        }
-                    }
-                    ForEach(Array(selection.webDomainTokens), id: \.self) { token in
-                        lockedItem(Label(token))
-                    }
-                    if selection.applicationTokens.isEmpty && selection.categoryTokens.isEmpty && selection.webDomainTokens.isEmpty {
-                        Text("Nothing blocked yet")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-            }
-            .frame(height: 40)
+            selectedItems
         }
         .padding(.vertical, 16)
         .background { if !embeddedInRow { shape.fill(.ultraThinMaterial) } }
         .overlay { if !embeddedInRow { shape.strokeBorder(.primary.opacity(0.08)) } }
+    }
+
+    private var selectedItems: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 12) {
+                ForEach(Array(selection.applicationTokens), id: \.self) { token in
+                    lockedIcon(Label(token))
+                }
+                ForEach(Array(selection.categoryTokens), id: \.self) { token in
+                    lockedIcon(Label(token))
+                }
+                ForEach(Array(selection.webDomainTokens), id: \.self) { token in
+                    lockedWebsite(Label(token))
+                }
+                if selection.applicationTokens.isEmpty && selection.categoryTokens.isEmpty && selection.webDomainTokens.isEmpty {
+                    Text("Nothing blocked yet")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16)
+        }
+        .frame(height: 40)
     }
 
     private func lockedIcon(_ label: some View) -> some View {
@@ -317,9 +317,9 @@ struct BlockedAppsCard: View {
             }
     }
 
-    private func lockedItem(_ label: some View, symbol: String = "lock.fill") -> some View {
+    private func lockedWebsite(_ label: some View) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
+            Image(systemName: "lock.fill")
                 .accessibilityHidden(true)
             label.labelStyle(.titleOnly)
         }
@@ -352,17 +352,29 @@ extension FamilyControls.AuthorizationStatus {
     }
 }
 
+struct SuggestedApp<Token: Hashable>: Identifiable {
+    let id: Token
+    let name: String
+
+    func toggle(in selected: inout Set<Token>) {
+        if !selected.insert(id).inserted { selected.remove(id) }
+    }
+}
+
 struct SuggestedAppsLoader: ViewModifier {
     @ObservedObject private var authorization = AuthorizationCenter.shared
     @Environment(\.scenePhase) private var phase
-    @Binding var suggestions: [ApplicationToken]
+    @Binding var suggestions: [SuggestedApp<ApplicationToken>]
 
-    private static let recommended = [
-        "com.facebook.Facebook", "com.burbn.instagram", "com.reddit.Reddit",
-        "com.google.ios.youtube", "com.amazon.Amazon", "com.zhiliaoapp.musically",
-        "com.twitter.twitter", "com.toyopagroup.picaboo", "com.netflix.Netflix", "pinterest",
-        "net.whatsapp.WhatsApp", "com.burbn.barcelona", "com.cardify.tinder",
-        "co.hinge.mobile.ios", "com.moxco.bumble"
+    private static let recommended: [(String, String)] = [
+        ("com.facebook.facebook", "Facebook"), ("com.burbn.instagram", "Instagram"),
+        ("com.reddit.reddit", "Reddit"), ("com.google.ios.youtube", "YouTube"),
+        ("com.amazon.amazon", "Amazon"), ("com.zhiliaoapp.musically", "TikTok"),
+        ("com.twitter.twitter", "X"), ("com.toyopagroup.picaboo", "Snapchat"),
+        ("com.netflix.netflix", "Netflix"), ("pinterest", "Pinterest"),
+        ("net.whatsapp.whatsapp", "WhatsApp"), ("com.burbn.barcelona", "Threads"),
+        ("com.cardify.tinder", "Tinder"), ("co.hinge.mobile.ios", "Hinge"),
+        ("com.moxco.bumble", "Bumble")
     ]
 
     private var canReadApps: Bool {
@@ -382,8 +394,18 @@ struct SuggestedAppsLoader: ViewModifier {
             do {
                 let apps = try await FamilyActivityData.shared.installedApplications
                 guard !Task.isCancelled, canReadApps else { return }
-                suggestions = Self.recommended.compactMap { id in
-                    apps.first { $0.bundleIdentifier?.caseInsensitiveCompare(id) == .orderedSame }?.token
+                // Resolve names once. Keep only the approved matches in view state.
+                var byID: [String: ManagedSettings.Application] = [:]
+                for app in apps {
+                    if let id = app.bundleIdentifier?.lowercased(), app.token != nil {
+                        byID[id] = app
+                    }
+                }
+                var seen = Set<ApplicationToken>()
+                suggestions = Self.recommended.compactMap { id, fallback in
+                    guard let app = byID[id], let token = app.token, seen.insert(token).inserted else { return nil }
+                    let name = app.localizedDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return SuggestedApp(id: token, name: name.isEmpty ? fallback : name)
                 }
                 #if DEBUG
                 print("JNModeCheck matches=\(suggestions.count)")
@@ -397,14 +419,23 @@ struct SuggestedAppsLoader: ViewModifier {
     }
 }
 
+/// The system supplies the app icon. Keep it separate from selection changes.
+struct SuggestedAppIcon: View, Equatable {
+    let token: ApplicationToken
+    var scale: CGFloat = 1.8
+    var body: some View {
+        Label(token).labelStyle(.iconOnly).scaleEffect(scale)
+    }
+}
+
 struct SuggestedAppsSection: View {
     @Binding var selection: FamilyActivitySelection
-    let suggestions: [ApplicationToken]
+    let suggestions: [SuggestedApp<ApplicationToken>]
 
     var body: some View {
-        let visible = suggestions.filter { !selection.applicationTokens.contains($0) }
+        let selected = selection.applicationTokens
         Section {
-            if !visible.isEmpty {
+            if !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Suggested").font(.headline)
                     GeometryReader { proxy in
@@ -413,29 +444,29 @@ struct SuggestedAppsSection: View {
                         let available = proxy.size.width - size / 2
                         let count = max(1, (available / (size + 8)).rounded(.down))
                         let gap = max(8, available / count - size)
-                        let spacing = visible.count > Int(count) ? gap : min(18, gap)
+                        let spacing = suggestions.count > Int(count) ? gap : min(18, gap)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: spacing) {
-                                ForEach(visible, id: \.self) { token in
+                            LazyHStack(spacing: spacing) {
+                                ForEach(suggestions) { app in
+                                    let isSelected = selected.contains(app.id)
                                     Button {
-                                        selection.applicationTokens.insert(token)
+                                        app.toggle(in: &selection.applicationTokens)
                                     } label: {
-                                        Label(token)
-                                            .labelStyle(.iconOnly)
-                                            .scaleEffect(1.8)
+                                        SuggestedAppIcon(token: app.id).equatable()
                                             .frame(width: size, height: size)
                                             .background(.secondary.opacity(0.15))
                                             .overlay {
                                                 Color.black.opacity(0.48)
-                                                Image(systemName: "plus")
+                                                Image(systemName: isSelected ? "checkmark" : "plus")
                                                     .font(.system(size: 21, weight: .bold))
-                                                    .foregroundStyle(.white)
+                                                    .foregroundStyle(isSelected ? JNOnboarding.mint : Color.white)
                                                     .accessibilityHidden(true)
                                             }
                                             .clipShape(RoundedRectangle(cornerRadius: 13))
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityHint("Add to blocked apps")
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                    .accessibilityHint(isSelected ? "Remove from blocked apps" : "Add to blocked apps")
                                 }
                             }
                         }

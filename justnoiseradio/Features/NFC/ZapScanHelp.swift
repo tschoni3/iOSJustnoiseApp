@@ -1,19 +1,21 @@
 import CoreNFC
 import Foundation
 
-/// A retry is only valid for the action the user originally requested.
+/// A read or retry is only valid for the action the user originally requested.
 /// A schedule can start (or replace a running session) while a reader sheet is up.
 enum ZapScanTarget: Equatable {
     case start(UUID)
-    case stop(Date?)
+    case stop(Date?, mode: UUID? = nil, session: String? = nil)
 
-    func matches(blocked: Bool, sharedBlocked: Bool, modeID: UUID?, started: Date?, sharedStart: Date?) -> Bool {
+    func matches(blocked: Bool, sharedBlocked: Bool, modeID: UUID?, started: Date?, sharedStart: Date?,
+                 sessionID: String? = nil, sharedSessionID: String? = nil) -> Bool {
         guard blocked == sharedBlocked else { return false }
         switch self {
         case .start(let id):
             return !blocked && modeID == id
-        case .stop(let date):
-            return blocked && date == started && date == sharedStart
+        case .stop(let date, let mode, let session):
+            return blocked && mode == modeID && date == started && date == sharedStart
+                && session == sessionID && session == sharedSessionID
         }
     }
 }

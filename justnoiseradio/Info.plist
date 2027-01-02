@@ -50,6 +50,8 @@
 	<!--
 #endif
 	-->
+	<key>NSMotionUsageDescription</key>
+	<string>JustNoise uses your iPhone’s tilt to move Zap on Meet Zap and Home.</string>
 	<key>NSNFCUsageDescription</key>
 	<string>JustNoise uses NFC so you can scan your Zap tag with your iPhone to start or stop a focus session — for example, tap your phone to the tag to begin, and scan again to end and save your session.</string>
 	<key>UIBackgroundModes</key>

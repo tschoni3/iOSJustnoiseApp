@@ -43,8 +43,9 @@ common_arguments=(
   -derivedDataPath "${DERIVED_DATA_PATH}"
   -clonedSourcePackagesDirPath "${SPM_CACHE_PATH}"
 )
-if [[ -n "${JUSTNOISE_ECHO:-}" ]]; then
-  common_arguments+=("JUSTNOISE_ECHO=${JUSTNOISE_ECHO}")
+if [[ "${JUSTNOISE_ECHO:-NO}" == YES ]]; then
+  echo "==> Echo enabled for this build and its tests"
+  common_arguments+=(JUSTNOISE_ECHO=YES)
 fi
 
 echo "==> Xcode"

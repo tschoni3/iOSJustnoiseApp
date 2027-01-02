@@ -37,7 +37,7 @@ final class ShieldPresentationTests: XCTestCase {
 
     func testTallDisplaysOnlyChangeSpacing() {
         let tall = shield(height: 852)
-        XCTAssertEqual(tall.title?.text, "\n\nTHIS IS\nJUSTNOISE.")
+        XCTAssertEqual(tall.title?.text, "\n\nTHIS IS\nJUSTNOISE")
         XCTAssertEqual(tall.subtitle?.text.split(separator: "\n"), shield().subtitle?.text.split(separator: "\n"))
         XCTAssertEqual(tall.primaryButtonLabel?.text, "Be right back")
         XCTAssertNil(tall.secondaryButtonLabel)
@@ -55,7 +55,7 @@ final class ShieldPresentationTests: XCTestCase {
 
     func testSameHeadingAndOnlyBeRightBackAtEverySize() {
         for config in [shield(), shield(.website("example.com")), shield(bodySize: 24)] {
-            XCTAssertEqual(config.title?.text, "\nTHIS IS\nJUSTNOISE.")
+            XCTAssertEqual(config.title?.text, "\nTHIS IS\nJUSTNOISE")
             XCTAssertEqual(config.primaryButtonLabel?.text, "Be right back")
             XCTAssertEqual(config.primaryButtonBackgroundColor, .white)
             XCTAssertNil(config.secondaryButtonLabel)

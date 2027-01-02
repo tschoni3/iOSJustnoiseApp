@@ -2,29 +2,32 @@ import Foundation
 
 /// The single persistence boundary for schedules created by the main app.
 ///
-/// Schedules live in the app group because the Device Activity extension also
-/// needs them. The legacy standard-defaults store is read once and migrated so
-/// existing App Store users keep their schedules after upgrading.
+/// The extension consumes only the armed schedule's runtime keys. Never fall
+/// back to a device-wide list for a signed-in workspace.
 struct ScheduleStore {
-    private let sharedDefaults: UserDefaults
-    private let legacyDefaults: UserDefaults
+    let sharedDefaults: UserDefaults
+    let legacyDefaults: UserDefaults
+    private let storageKey: String
 
     init(
         sharedDefaults: UserDefaults = JNShared.suite,
-        legacyDefaults: UserDefaults = .standard
+        legacyDefaults: UserDefaults = .standard,
+        storageKey: String = SharedKeys.allSchedulesKey
     ) {
         self.sharedDefaults = sharedDefaults
         self.legacyDefaults = legacyDefaults
+        self.storageKey = storageKey
     }
 
     /// An absent store is empty. A present but unreadable store must survive for recovery.
     func load() -> [Schedule]? {
-        if let value = sharedDefaults.object(forKey: SharedKeys.allSchedulesKey) {
+        if let value = sharedDefaults.object(forKey: storageKey) {
             guard let data = value as? Data else { return nil }
             return try? JSONDecoder().decode([Schedule].self, from: data)
         }
 
-        guard let legacy = legacyDefaults.object(forKey: SharedKeys.legacySchedulesKey) else { return [] }
+        guard storageKey == SharedKeys.allSchedulesKey,
+              let legacy = legacyDefaults.object(forKey: SharedKeys.legacySchedulesKey) else { return [] }
         guard let data = legacy as? Data,
               let schedules = try? JSONDecoder().decode([Schedule].self, from: data),
               write(data) else { return nil }
@@ -41,7 +44,7 @@ struct ScheduleStore {
     }
 
     private func write(_ data: Data) -> Bool {
-        sharedDefaults.set(data, forKey: SharedKeys.allSchedulesKey)
-        return sharedDefaults.synchronize() && sharedDefaults.data(forKey: SharedKeys.allSchedulesKey) == data
+        sharedDefaults.set(data, forKey: storageKey)
+        return sharedDefaults.data(forKey: storageKey) == data
     }
 }

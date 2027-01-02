@@ -11,29 +11,44 @@ enum AccountTone {
 struct AccountScreen<Content: View>: View {
     let tint: Color
     let back: (() -> Void)?
+    var credentials = false
+    var welcome = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         GeometryReader { proxy in
+            let inset: CGFloat = credentials ? 24 : (proxy.size.width < 365 ? 20 : 28)
             ScrollView {
                 VStack(spacing: 0) {
-                    if let back {
+                    if credentials || welcome {
+                        JNStoryHeader(back: back, filmProgress: welcome ? 1 : 0)
+                            .accessibilityHidden(welcome)
+                    } else if let back {
                         JNBack(action: back)
-                            .padding(.leading, -13)
+                            .padding(.leading, inset - 13)
                             .padding(.top, 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     content()
+                        .padding(.horizontal, inset)
                 }
-                .padding(.horizontal, proxy.size.width < 365 ? 20 : 28)
-                .padding(.bottom, 22)
-                .frame(maxWidth: 492, minHeight: max(proxy.size.height, 0))
+                .padding(.bottom, credentials ? 10 : 22)
+                .frame(maxWidth: credentials ? 480 : 492, minHeight: max(proxy.size.height, 0))
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .clipped()
         }
-        .background(JNGlow(tint: tint))
+        .background {
+            if welcome {
+                WelcomeBackdrop(live: true)
+            } else if credentials {
+                JNStoryAtmosphere(page: .reclaim, tint: tint)
+            } else {
+                JNGlow(tint: tint)
+            }
+        }
         .foregroundStyle(.white)
         .tint(tint)
         .preferredColorScheme(.dark)
@@ -138,24 +153,37 @@ struct AccountField: View {
     var submitLabel: SubmitLabel = .done
     var submit: () -> Void
     @FocusState.Binding var focus: Bool
+    var inline = false
     @State private var reveal = false
     @Environment(\.scenePhase) private var scene
 
     private var isPassword: Bool { kind == .password || kind == .newPassword }
+    private var prompt: Text? { inline ? Text(title).foregroundColor(AccountTone.detail) : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.84))
-                .accessibilityHidden(true)
+            if !inline {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .accessibilityHidden(true)
+            }
 
             HStack(spacing: 0) {
+                if inline {
+                    Image(systemName: isPassword ? "lock" : "envelope")
+                        .font(.body)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .foregroundStyle(focus ? AccountTone.aqua : AccountTone.detail)
+                        .frame(width: 22)
+                        .padding(.trailing, 12)
+                        .accessibilityHidden(true)
+                }
                 Group {
                     if isPassword && !reveal {
-                        SecureField("", text: $value)
+                        SecureField("", text: $value, prompt: prompt)
                     } else {
-                        TextField("", text: $value)
+                        TextField("", text: $value, prompt: prompt)
                     }
                 }
                 .accessibilityLabel(Text(title))
@@ -176,6 +204,7 @@ struct AccountField: View {
                         reveal.toggle()
                     } label: {
                         Image(systemName: reveal ? "eye.slash" : "eye")
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .foregroundStyle(AccountTone.detail)
                             .frame(width: 56, height: 52)
                             .contentShape(Rectangle())
@@ -185,11 +214,11 @@ struct AccountField: View {
                 }
             }
             .padding(.leading, 18)
-            .frame(minHeight: 60)
+            .frame(minHeight: inline ? 56 : 60)
             .background(JNOnboarding.panel, in: RoundedRectangle(cornerRadius: 18))
             .overlay {
                 RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(focus ? AccountTone.iris : Color.white.opacity(0.16))
+                    .strokeBorder(focus ? (inline ? AccountTone.aqua : AccountTone.iris) : Color.white.opacity(0.16))
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())

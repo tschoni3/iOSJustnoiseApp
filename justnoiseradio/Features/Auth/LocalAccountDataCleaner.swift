@@ -119,6 +119,9 @@ struct LocalAccountDataCleaner {
         "modeNames",
         "selectedModeID",
         "selectedModeName",
+        FirstZapSession.key,
+        FirstZapSession.modeKey,
+        FocusWorkspace.legacyScheduleBackup,
         SharedKeys.legacySchedulesKey,
         "sessionHistory",
         // Legacy preferences and data
@@ -236,6 +239,7 @@ struct LocalAccountDataCleaner {
         try validateFileBoundaries()
 
         if let accountID = try pendingAccountID() {
+            FocusWorkspace(owner: accountID).remove(from: standardDefaults, shared: sharedDefaults)
             SessionHistoryStore(defaults: standardDefaults, owner: accountID).removeAll()
             let support = cleanupMarkerURL.deletingLastPathComponent()
             try EchoDrawStore(owner: accountID, support: support)

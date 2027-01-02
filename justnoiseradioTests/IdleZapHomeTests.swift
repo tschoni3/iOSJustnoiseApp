@@ -88,6 +88,7 @@ final class IdleZapHomeTests: XCTestCase {
     func testIdleHomePresentation() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let work = IdleZapHome.Selection(id: UUID(), name: "Work", hasTargets: true)
+        let violet = IdleZapHome.Selection(id: UUID(), name: "Hidrô", hasTargets: true)
         let study = IdleZapHome.Selection(id: UUID(), name: "Deep study and creative writing", hasTargets: true)
         let extras = ["Sleep", "Gym", "Family", "Study"].map {
             IdleZapHome.Selection(id: UUID(), name: $0, hasTargets: true)
@@ -95,6 +96,7 @@ final class IdleZapHomeTests: XCTestCase {
         let empty = IdleZapHome.Selection(id: UUID(), name: "Empty", hasTargets: false)
         let cases: [(String, CGFloat, CGFloat, Bool, IdleZapHome.Selection?, DynamicTypeSize)] = [
             ("work", 390, 844, true, work, .large),
+            ("violet", 393, 852, true, violet, .large),
             ("center", 393, 852, true, extras[1], .large),
             ("last", 393, 852, true, extras[3], .large),
             ("single", 390, 844, true, work, .large),
@@ -109,6 +111,7 @@ final class IdleZapHomeTests: XCTestCase {
             targets.assertForOverFulfill = false
             let modes: [IdleZapHome.Selection]
             switch name {
+            case "violet": modes = [.init(id: UUID(), name: "Focus", hasTargets: true), violet]
             case "no-mode": modes = []
             case "single": modes = [work]
             case "empty": modes = [empty]

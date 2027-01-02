@@ -2,19 +2,16 @@ import SwiftUI
 
 /// Only recognize clear mode names. Custom names are always displayed as entered.
 enum SessionCompletionStyle: Equatable {
-    case focus, rest, movement, family, personal, emergency
+    case focus, rest, movement, family, personal, emergency, emergencyRest
 
     init(modeName: String, wasEmergency: Bool) {
-        guard !wasEmergency else {
-            self = .emergency
-            return
-        }
         let name = modeName.lowercased()
             .split { !$0.isLetter && !$0.isNumber }
             .joined(separator: " ")
         switch name {
+        case "sleep", "rest", "bedtime", "nap": self = wasEmergency ? .emergencyRest : .rest
+        case _ where wasEmergency: self = .emergency
         case "work", "deep work", "study", "studying", "focus": self = .focus
-        case "sleep", "rest", "bedtime", "nap": self = .rest
         case "gym", "workout", "work out", "training", "exercise", "yoga", "running": self = .movement
         case "family", "family time", "friends", "kids": self = .family
         default: self = .personal
@@ -28,7 +25,7 @@ enum SessionCompletionStyle: Equatable {
         case .movement: "Strong finish"
         case .family: "Time together"
         case .personal: "Time well spent"
-        case .emergency: "Session ended"
+        case .emergency, .emergencyRest: "Session ended"
         }
     }
 }
@@ -42,7 +39,7 @@ struct SessionCompleteArtwork: View {
     private var picture: Picture? {
         switch style {
         case .focus: .fistBump
-        case .rest: .moon
+        case .rest, .emergencyRest: .moon
         case .movement: .dumbbell
         case .family: .hearts
         case .personal: .stars

@@ -14,6 +14,8 @@
   },
   "iosRefined": {
     "screens": ["hook", "hours", "life", "reclaim", "ideas", "meet"],
+    "afterMeet": ["screenTime", "pair", "connected", "signInIfNeeded", "chooseApps", "startWithZap", "activeGuide", "endWithZap", "home"],
+    "welcomeTitle": "Welcome to Justnoise",
     "examples": [
       { "hours": 1, "targetMinutes": 30, "phoneMonths": 35, "recoveredMonths": 18 },
       { "hours": 5, "targetMinutes": 180, "phoneMonths": 175, "recoveredMonths": 70 },

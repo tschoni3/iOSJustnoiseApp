@@ -11,15 +11,13 @@
 		EC4026010000000000000003 /* local-behavior.json in Resources */ = {isa = PBXBuildFile; fileRef = EC4026010000000000000004 /* local-behavior.json */; };
 		321A546E2D53808200A3053D /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 321A546D2D53808200A3053D /* Supabase */; };
 		321A54732D539C9800A3053D /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 321A54722D539C9800A3053D /* GoogleSignIn */; };
+		AC7101010000000000000003 /* AppAuth in Frameworks */ = {isa = PBXBuildFile; productRef = AC7101010000000000000002 /* AppAuth */; };
 		3299258F2F25FC1500A8060D /* AppIconJN.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3299258E2F25FC1500A8060D /* AppIconJN.icon */; };
 		32A08AB82EB630E100832674 /* ManagedSettings.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 32D48D262D42F4790057C8AA /* ManagedSettings.framework */; };
 		32A08AB92EB630EF00832674 /* FamilyControls.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 32A08AA12EB6274300832674 /* FamilyControls.framework */; };
 		32A08AC22EB72B3100832674 /* DeviceActivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 321413C02EB488AD004998BD /* DeviceActivity.framework */; };
 		32A08AC92EB7402C00832674 /* JustNoiseFocusMonitor.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 32A08AAA2EB6308D00832674 /* JustNoiseFocusMonitor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		32B7E0E22EAE69C2009F6BBC /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = 32B7E0E12EAE69C2009F6BBC /* PostHog */; };
-		32BD0C292D662AA700A46265 /* JN_video2.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 32BD0C272D662AA700A46265 /* JN_video2.mp4 */; };
-		32BD0C2A2D662AA700A46265 /* JN_video3.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 32BD0C282D662AA700A46265 /* JN_video3.mp4 */; };
-		32BD0C2B2D662AA700A46265 /* JN_video1.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 32BD0C262D662AA700A46265 /* JN_video1.mp4 */; };
 		32D48D272D42F47A0057C8AA /* ManagedSettings.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 32D48D262D42F4790057C8AA /* ManagedSettings.framework */; };
 		32D48D292D42F47A0057C8AA /* ManagedSettingsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 32D48D282D42F47A0057C8AA /* ManagedSettingsUI.framework */; };
 		32D48D312D42F47A0057C8AA /* ShieldConfigurationExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 32D48D242D42F4790057C8AA /* ShieldConfigurationExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -82,9 +80,6 @@
 		3299258E2F25FC1500A8060D /* AppIconJN.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIconJN.icon; sourceTree = "<group>"; };
 		32A08AA12EB6274300832674 /* FamilyControls.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FamilyControls.framework; path = System/Library/Frameworks/FamilyControls.framework; sourceTree = SDKROOT; };
 		32A08AAA2EB6308D00832674 /* JustNoiseFocusMonitor.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JustNoiseFocusMonitor.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		32BD0C262D662AA700A46265 /* JN_video1.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = JN_video1.mp4; sourceTree = "<group>"; };
-		32BD0C272D662AA700A46265 /* JN_video2.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = JN_video2.mp4; sourceTree = "<group>"; };
-		32BD0C282D662AA700A46265 /* JN_video3.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = JN_video3.mp4; sourceTree = "<group>"; };
 		32D48D242D42F4790057C8AA /* ShieldConfigurationExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShieldConfigurationExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		32D48D262D42F4790057C8AA /* ManagedSettings.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ManagedSettings.framework; path = System/Library/Frameworks/ManagedSettings.framework; sourceTree = SDKROOT; };
 		32D48D282D42F47A0057C8AA /* ManagedSettingsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ManagedSettingsUI.framework; path = System/Library/Frameworks/ManagedSettingsUI.framework; sourceTree = SDKROOT; };
@@ -98,6 +93,7 @@
 		323C0A272CC504800094A28A /* Exceptions for "justnoiseradio" folder in "justnoiseradio" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Features/Onboarding/jn_meet_loop.mp4,
 				Info.plist,
 			);
 			target = 323C09EA2CC504200094A28A /* justnoiseradio */;
@@ -209,6 +205,7 @@
 				321A546E2D53808200A3053D /* Supabase in Frameworks */,
 				32B7E0E22EAE69C2009F6BBC /* PostHog in Frameworks */,
 				321A54732D539C9800A3053D /* GoogleSignIn in Frameworks */,
+				AC7101010000000000000003 /* AppAuth in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -262,9 +259,6 @@
 				32D48D252D42F4790057C8AA /* Frameworks */,
 				323C09EC2CC504200094A28A /* Products */,
 				A4B001022F00000100000001 /* JN_onboarding_intro.mp4 */,
-				32BD0C262D662AA700A46265 /* JN_video1.mp4 */,
-				32BD0C272D662AA700A46265 /* JN_video2.mp4 */,
-				32BD0C282D662AA700A46265 /* JN_video3.mp4 */,
 				3299258E2F25FC1500A8060D /* AppIconJN.icon */,
 			);
 			sourceTree = "<group>";
@@ -318,6 +312,7 @@
 			packageProductDependencies = (
 				321A546D2D53808200A3053D /* Supabase */,
 				321A54722D539C9800A3053D /* GoogleSignIn */,
+				AC7101010000000000000002 /* AppAuth */,
 				32B7E0E12EAE69C2009F6BBC /* PostHog */,
 			);
 			productName = justnoiseradio;
@@ -453,6 +448,7 @@
 			packageReferences = (
 				32FA68482D5379ED003D4740 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 				321A54712D539C5400A3053D /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				AC7101010000000000000001 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */,
 				32B7E0E02EAE69C2009F6BBC /* XCRemoteSwiftPackageReference "posthog-ios" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -474,11 +470,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				32BD0C292D662AA700A46265 /* JN_video2.mp4 in Resources */,
-				32BD0C2A2D662AA700A46265 /* JN_video3.mp4 in Resources */,
 				3299258F2F25FC1500A8060D /* AppIconJN.icon in Resources */,
 				A4B001012F00000100000001 /* JN_onboarding_intro.mp4 in Resources */,
-				32BD0C2B2D662AA700A46265 /* JN_video1.mp4 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -638,8 +631,9 @@
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				ECHO_FLAGS_YES = ECHO_ENABLED;
+				REVIEW_FLAGS_YES = JN_FIRST_SESSION_REVIEW;
 				JUSTNOISE_ECHO = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO)) $(REVIEW_FLAGS_$(JN_FIRST_SESSION_REVIEW))";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
 			name = Debug;
@@ -699,8 +693,9 @@
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				ECHO_FLAGS_YES = ECHO_ENABLED;
+				REVIEW_FLAGS_YES = JN_FIRST_SESSION_REVIEW;
 				JUSTNOISE_ECHO = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(ECHO_FLAGS_$(JUSTNOISE_ECHO)) $(REVIEW_FLAGS_$(JN_FIRST_SESSION_REVIEW))";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
@@ -717,7 +712,7 @@
 				JN_ENTITLEMENTS_YES = SuggestedApps;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = justnoiseradio/Info.plist;
@@ -725,13 +720,13 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to control app blocking and unblocking.";
 				INFOPLIST_PREPROCESS = YES;
-				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO)) $(REVIEW_FLAGS_$(JN_FIRST_SESSION_REVIEW))";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSUserTrackingUsageDescription = "Justnoise uses tracking to understand how people use features like Zap and schedules and improve the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UILaunchStoryboardName = "Launch Screen.storyboard";
+				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
+				INFOPLIST_KEY_UILaunchStoryboardName = "Launch Screen";
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -764,7 +759,7 @@
 				JN_ENTITLEMENTS_YES = SuggestedApps;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = justnoiseradio/Info.plist;
@@ -772,13 +767,13 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to control app blocking and unblocking.";
 				INFOPLIST_PREPROCESS = YES;
-				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO))";
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "$(ECHO_FLAGS_$(JUSTNOISE_ECHO)) $(REVIEW_FLAGS_$(JN_FIRST_SESSION_REVIEW))";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSUserTrackingUsageDescription = "Justnoise uses tracking to understand how people use features like Zap and schedules and improve the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UILaunchStoryboardName = "Launch Screen.storyboard";
+				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
+				INFOPLIST_KEY_UILaunchStoryboardName = "Launch Screen";
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
@@ -806,7 +801,7 @@
 				CODE_SIGN_ENTITLEMENTS = JustNoiseFocusMonitor/JustNoiseFocusMonitor.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				DEVELOPMENT_TEAM = Z8H8N23UT2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseFocusMonitor/Info.plist;
@@ -841,7 +836,7 @@
 				CODE_SIGN_ENTITLEMENTS = JustNoiseFocusMonitor/JustNoiseFocusMonitor.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				DEVELOPMENT_TEAM = Z8H8N23UT2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseFocusMonitor/Info.plist;
@@ -876,7 +871,7 @@
 				CODE_SIGN_ENTITLEMENTS = ShieldConfigurationExtension/ShieldConfigurationExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ShieldConfigurationExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ShieldConfigurationExtension;
@@ -909,7 +904,7 @@
 				CODE_SIGN_ENTITLEMENTS = ShieldConfigurationExtension/ShieldConfigurationExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ShieldConfigurationExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ShieldConfigurationExtension;
@@ -943,7 +938,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = JustNoiseWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = JustNoiseWidget;
@@ -975,7 +970,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = JustNoiseWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 82;
+				CURRENT_PROJECT_VERSION = 127;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustNoiseWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = JustNoiseWidget;
@@ -1098,6 +1093,14 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		AC7101010000000000000001 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/openid/AppAuth-iOS.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.7.6;
+			};
+		};
 		321A54712D539C5400A3053D /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
@@ -1125,6 +1128,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		AC7101010000000000000002 /* AppAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AC7101010000000000000001 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */;
+			productName = AppAuth;
+		};
 		321A546D2D53808200A3053D /* Supabase */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 32FA68482D5379ED003D4740 /* XCRemoteSwiftPackageReference "supabase-swift" */;

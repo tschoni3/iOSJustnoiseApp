@@ -150,10 +150,22 @@ struct HomeZapArt: View, Animatable {
     let reduceMotion: Bool
     /// Additional rotation on the same vertical axis, independent of mode selection.
     var spin: CGFloat = 0
+    /// Only idle Home supplies a pose. The surrounding controls and light stay fixed.
+    var tilt: CGSize = .zero
+    var softHalo = false
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { .init(position, spin) }
-        set { position = newValue.first; spin = newValue.second }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGSize.AnimatableData> {
+        get { .init(.init(position, spin), tilt.animatableData) }
+        set {
+            position = newValue.first.first
+            spin = newValue.first.second
+            tilt.animatableData = newValue.second
+        }
+    }
+
+    var modelTilt: SIMD2<Float> {
+        guard !reduceMotion else { return .zero }
+        return SIMD2<Float>(Float(tilt.width), Float(tilt.height)) * (3 * .pi / 180)
     }
 
     var modelAngle: Float {
@@ -162,6 +174,20 @@ struct HomeZapArt: View, Animatable {
         let fraction = Float(bounded - floor(bounded))
         // Ease the tilt at either end of the carousel where no mode can be selected.
         return Float(spin) - 2 * .pi * (fraction + Float(position - bounded) * 0.18)
+    }
+
+    private func halo(_ light: Color) -> some View {
+        let radius = diameter * (softHalo ? 0.79 : 0.74)
+        let gradient = softHalo ? Gradient(stops: [
+            .init(color: light.opacity(0.26), location: 0),
+            .init(color: light.opacity(0.115), location: 0.46),
+            .init(color: light.opacity(0.032), location: 0.75),
+            .init(color: light.opacity(0.006), location: 0.91),
+            .init(color: light.opacity(0), location: 1)
+        ]) : Gradient(colors: [light.opacity(0.31), light.opacity(0.13), .clear])
+        return RadialGradient(gradient: gradient, center: .center,
+                              startRadius: diameter * 0.32, endRadius: radius)
+            .frame(width: radius * 2, height: radius * 2)
     }
 
     var body: some View {
@@ -177,16 +203,13 @@ struct HomeZapArt: View, Animatable {
                 ForEach(lower..<min(count, lower + 2), id: \.self) { index in
                     let distance = CGFloat(index) - position
                     let proximity = max(0, 1 - abs(distance))
-                    let light = HomeLight.color(index)
-                    RadialGradient(colors: [light.opacity(0.31), light.opacity(0.13), .clear],
-                                   center: .center, startRadius: diameter * 0.32, endRadius: diameter * 0.74)
-                        .frame(width: diameter * 1.48, height: diameter * 1.48)
+                    halo(HomeLight.color(index))
                         .opacity(min(1, 2 * proximity))
                         .scaleEffect(1 + 0.12 * CGFloat(abs(sin(angle))))
                         .offset(x: distance * diameter * 0.65, y: -diameter * 0.06)
                 }
             }
-            HomeZapModel(angle: angle, light: illuminated ? light : .zero)
+            HomeZapModel(angle: angle, light: illuminated ? light : .zero, tilt: modelTilt)
                 .frame(width: canvas, height: canvas)
         }
         .frame(width: diameter, height: diameter)

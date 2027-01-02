@@ -1,5 +1,7 @@
 import SwiftUI
 import XCTest
+import ImageIO
+import UniformTypeIdentifiers
 @testable import justnoiseradio
 
 final class ActiveZapHomeTests: XCTestCase {
@@ -21,7 +23,8 @@ final class ActiveZapHomeTests: XCTestCase {
     func testCompletionUsesRecognizableNamesOnly() {
         let cases: [(String, SessionCompletionStyle)] = [
             ("Work", .focus), ("Study", .focus), ("  DEEP work  ", .focus), ("Focus", .focus),
-            ("Sleep 🌙", .rest), ("Rest", .rest),
+            ("Sleep 🌙", .rest), ("Rest", .rest), ("BEDTIME", .rest), ("Nap", .rest),
+            ("Sleepwalking", .personal),
             ("Gym", .movement), ("Workout", .movement),
             ("Family", .family), ("Family time", .family),
             ("Forest", .personal), ("Workshop", .personal), ("読書", .personal), ("", .personal)
@@ -29,9 +32,22 @@ final class ActiveZapHomeTests: XCTestCase {
         for (name, expected) in cases {
             XCTAssertEqual(SessionCompletionStyle(modeName: name, wasEmergency: false), expected, name)
             let emergency = SessionCompletionStyle(modeName: name, wasEmergency: true)
-            XCTAssertEqual(emergency, .emergency, name)
+            XCTAssertEqual(emergency, expected == .rest ? .emergencyRest : .emergency, name)
             XCTAssertEqual(emergency.title, "Session ended")
         }
+    }
+
+    @MainActor
+    func testEmergencySleepKeepsTheSameMoonAndANeutralTitle() throws {
+        let regular = SessionCompletionStyle(modeName: "Sleep", wasEmergency: false)
+        let emergency = SessionCompletionStyle(modeName: "Sleep", wasEmergency: true)
+        func artwork(_ style: SessionCompletionStyle) throws -> Data {
+            let view = SessionCompleteArtwork(style: style, light: HomeLight.color(1), reduceMotion: true)
+            return try XCTUnwrap(ImageRenderer(content: view).uiImage?.pngData())
+        }
+        XCTAssertEqual(regular.title, "Room to rest")
+        XCTAssertEqual(emergency.title, "Session ended")
+        XCTAssertEqual(try artwork(emergency), try artwork(regular))
     }
 
     @MainActor
@@ -69,10 +85,15 @@ final class ActiveZapHomeTests: XCTestCase {
             ("family", .complete, "Family", 4, 390, 844, .large),
             ("custom", .complete, "Painting", 3, 390, 844, .large),
             ("done-large-type", .tomorrow, "Creative writing and deep study", 3, 375, 667, .accessibility2),
-            ("emergency", .emergency, "Study", 1, 390, 844, .large)
+            ("done-largest-type", .tomorrow, "Creative writing and deep study", 3, 375, 667, .accessibility5),
+            ("emergency", .emergency, "Study", 1, 390, 844, .large),
+            ("emergency-sleep", .emergency, "Sleep", 1, 393, 852, .large),
+            ("emergency-sleep-large", .emergency, "Sleep", 1, 375, 667, .accessibility2)
         ]
         for (name, screen, mode, index, width, height, size) in cases {
             let finished = screen != .running
+            let emergencySleep = screen == .emergency && mode == "Sleep"
+            let duration: TimeInterval = emergencySleep ? 34_620 : (screen == .tomorrow ? 7695 : 2721)
             @Bindable var presentation = Presentation()
             let ready = expectation(description: name + " is ready")
             ready.assertForOverFulfill = false
@@ -80,7 +101,7 @@ final class ActiveZapHomeTests: XCTestCase {
             let root = Group {
                 if finished {
                     let idle = IdleZapHome.Selection(id: draft.modeId, name: draft.name, hasTargets: true)
-                    let preceding = ["Work", "Sleep", "Gym", "Study"].prefix(index).map {
+                    let preceding = [emergencySleep ? "Focus" : "Work", "Sleep", "Gym", "Study"].prefix(index).map {
                         IdleZapHome.Selection(id: UUID(), name: $0, hasTargets: true)
                     }
                     MainTabs(selection: .constant(.home), settings: {}) {
@@ -89,9 +110,11 @@ final class ActiveZapHomeTests: XCTestCase {
                                     startWithoutScan: {}, selectApps: { _ in })
                     } schedule: { Color.clear } timeline: { Color.clear }
                     .sheet(isPresented: $presentation.showing) {
-                        SessionCompleteCard(modeName: draft.name, duration: screen == .tomorrow ? 7695 : 2721,
+                        SessionCompleteCard(modeName: draft.name, duration: duration,
                                             draft: screen == .tomorrow ? draft : nil, modeIndex: index,
-                                            onDone: {}, wasEmergency: screen == .emergency)
+                                            onDone: {}, wasEmergency: screen == .emergency,
+                                            requestsReview: emergencySleep,
+                                            onReviewRequested: { XCTFail("No reviews after Emergency Unzap") })
                             .environmentObject(model)
                             .environment(\.dynamicTypeSize, size)
                             .presentationDragIndicator(.visible)
@@ -126,6 +149,11 @@ final class ActiveZapHomeTests: XCTestCase {
             controller.view.layoutIfNeeded()
             if finished { presentation.showing = true }
             await fulfillment(of: [ready], timeout: 4)
+            #if targetEnvironment(simulator)
+            if emergencySleep && !size.isAccessibilitySize {
+                try await captureMoonEntrance(window)
+            }
+            #endif
             try await Task.sleep(for: .milliseconds(finished ? 1400 : 500))
             if !finished {
                 // ViewThatFits probes smaller sizes before the window reaches its final layout.
@@ -143,7 +171,84 @@ final class ActiveZapHomeTests: XCTestCase {
             attachment.name = "session-" + name
             attachment.lifetime = .keepAlways
             add(attachment)
+            if screen == .tomorrow {
+                try checkVisibleActions(shot)
+            } else if screen == .emergency {
+                try checkEmergencyMoon(in: shot, expected: emergencySleep)
+            }
             if finished { presentation.showing = false }
         }
+    }
+
+    // Both emergency fixtures use the same purple light. Only Sleep should have
+    // bright purple dots above the title, even on a compact screen at large type.
+    private func checkEmergencyMoon(in image: UIImage, expected: Bool) throws {
+        let w = Int(image.size.width), h = Int(image.size.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h,
+            bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: w, height: h))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var dots = 0
+        for y in h / 3 ..< h * 4 / 5 {
+            for x in w / 3 ..< w * 2 / 3 {
+                let i = (w * y + x) * 4
+                let red = Int(pixels[i]), blue = Int(pixels[i + 2])
+                if blue > 175 && blue - red > 55 { dots += 1 }
+            }
+        }
+        XCTAssertEqual(dots > 40, expected, "Unexpected emergency artwork (\(dots) purple pixels)")
+    }
+
+    #if targetEnvironment(simulator)
+    /// Sample the actual SwiftUI entrance, including the sheet transition and star glints.
+    @MainActor private func captureMoonEntrance(_ window: UIWindow) async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        let start = CACurrentMediaTime()
+        var frames: [(time: TimeInterval, image: CGImage)] = []
+        while CACurrentMediaTime() - start < 1.15 {
+            let image = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            frames.append((CACurrentMediaTime() - start, try XCTUnwrap(image.cgImage)))
+            try await Task.sleep(for: .milliseconds(32))
+        }
+        let data = NSMutableData()
+        let gif = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString,
+                                                                  frames.count, nil))
+        CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary:
+            [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for (i, frame) in frames.enumerated() {
+            let delay = i + 1 < frames.count ? frames[i + 1].time - frame.time : 1.2
+            CGImageDestinationAddImage(gif, frame.image, [kCGImagePropertyGIFDictionary:
+                [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(gif))
+        let attachment = XCTAttachment(data: data as Data, uniformTypeIdentifier: UTType.gif.identifier)
+        attachment.name = "session-emergency-sleep-motion"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+    #endif
+
+    // At large sizes the old sheet clipped the white CTA and hid Done below the fold.
+    // Inspect the actual first frame after presentation without scrolling.
+    private func checkVisibleActions(_ shot: UIImage) throws {
+        let w = Int(shot.size.width), h = Int(shot.size.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        context.draw(try XCTUnwrap(shot.cgImage), in: CGRect(x: 0, y: 0, width: w, height: h))
+        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        // Core Graphics bitmap rows start at the top. A wide white row identifies
+        // the capsule; a smaller cluster beneath it is the separate Done label.
+        let rows = (h / 2..<h).map { y in
+            (0..<w).count { x in data[y * w + x] > 225 }
+        }
+        let bottom = try XCTUnwrap(rows.lastIndex { $0 > w * 3 / 5 })
+        XCTAssertGreaterThanOrEqual(rows.count - bottom, 44, "No room for Done")
+        let below = rows.dropFirst(bottom + 12)
+        XCTAssertGreaterThan(below.reduce(0, +), 30, "Done is offscreen")
     }
 }

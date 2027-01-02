@@ -2,8 +2,8 @@ import Metal
 import simd
 import Foundation
 
-/// A single, reusable pipeline for the Home disc. All animation comes from the
-/// carousel position, so a stationary Home screen needs no render loop.
+/// A shared pipeline for Home and onboarding. The surface only redraws
+/// when lighting, carousel position or the phone's viewing angle changes.
 final class HomeZapRenderer {
     static let shared = Task.detached(priority: .userInitiated) { () -> HomeZapRenderer? in
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -56,10 +56,12 @@ final class HomeZapRenderer {
         self.depth = depth
     }
 
-    func render(pass: MTLRenderPassDescriptor, angle: Float, light: SIMD3<Float>) -> MTLCommandBuffer? {
+    func render(pass: MTLRenderPassDescriptor, angle: Float, light: SIMD3<Float>,
+                tilt: SIMD2<Float> = .zero) -> MTLCommandBuffer? {
         guard let command = queue.makeCommandBuffer(),
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         var settings = SIMD4<Float>(light, angle)
+        var tilt = tilt
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depth)
         encoder.setCullMode(.back)
@@ -67,6 +69,8 @@ final class HomeZapRenderer {
         encoder.setVertexBuffer(vertices, offset: 0, index: 0)
         encoder.setVertexBytes(&settings, length: MemoryLayout.size(ofValue: settings), index: 1)
         encoder.setFragmentBytes(&settings, length: MemoryLayout.size(ofValue: settings), index: 1)
+        encoder.setVertexBytes(&tilt, length: MemoryLayout.size(ofValue: tilt), index: 2)
+        encoder.setFragmentBytes(&tilt, length: MemoryLayout.size(ofValue: tilt), index: 2)
         encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16,
                                       indexBuffer: indices, indexBufferOffset: 0)
         encoder.endEncoding()
@@ -90,25 +94,28 @@ final class HomeZapRenderer {
         float axialNormal;
     };
 
-    float3 turn(float3 p, float angle) {
+    float3 turn(float3 p, float angle, float pitch) {
         float c = cos(angle), s = sin(angle);
         float3 q = float3(c*p.x + s*p.z, p.y, c*p.z - s*p.x);
+        q.yz = float2(cos(pitch)*q.y - sin(pitch)*q.z, sin(pitch)*q.y + cos(pitch)*q.z);
         return float3(q.x, 0.966*q.y + 0.259*q.z, 0.966*q.z - 0.259*q.y);
     }
 
     vertex Surface zapVertex(uint id [[vertex_id]], const device Vertex *mesh [[buffer(0)]],
-                             constant float4 &settings [[buffer(1)]]) {
+                             constant float4 &settings [[buffer(1)]],
+                             constant float2 &tilt [[buffer(2)]]) {
         Surface v;
         v.local = float4(mesh[id].point) / 32767.0;
-        v.world = turn(v.local.xyz, settings.w);
+        v.world = turn(v.local.xyz, settings.w + tilt.x, tilt.y);
         float3 normal = float3(mesh[id].normal.xyz) / 32767.0;
         v.axialNormal = normal.z;
-        v.normal = turn(normal, settings.w);
+        v.normal = turn(normal, settings.w + tilt.x, tilt.y);
         v.clip = float4(v.world.xy / \(canvasScale), 0.5 - 0.4*v.world.z, 1);
         return v;
     }
 
-    fragment float4 zapFinish(Surface v [[stage_in]], constant float4 &settings [[buffer(1)]]) {
+    fragment float4 zapFinish(Surface v [[stage_in]], constant float4 &settings [[buffer(1)]],
+                              constant float2 &tilt [[buffer(2)]]) {
         float3 p = v.local.xyz;
         float3 n = normalize(v.normal);
         float r = length(p.xy);
@@ -120,7 +127,9 @@ final class HomeZapRenderer {
         float3 accent = settings.xyz;
         float3 tint = float3(0.96, 0.98, 1.0);
         float graze = pow(1.0 - saturate(n.z), 3.0);
-        float top = smoothstep(-1.0, 1.3, dot(v.world.xy, float2(-0.56, 0.88)));
+        // A broad studio reflection sweeps across the lid as the phone tilts.
+        float2 reflected = v.world.xy + 2.4 * float2(tilt.x, -tilt.y);
+        float top = smoothstep(-1.0, 1.3, dot(reflected, float2(-0.56, 0.88)));
         float3 color = tint*(0.043 + 0.090*diffuse + top*(0.05 + 0.14*diffuse)
                             + 0.18*strip + 0.08*bounce + 0.025*graze);
         float fill = smoothstep(-0.6, 1.2, v.world.x - v.world.y);

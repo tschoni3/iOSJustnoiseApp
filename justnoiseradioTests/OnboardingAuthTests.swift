@@ -2,6 +2,11 @@ import XCTest
 @testable import justnoiseradio
 
 final class OnboardingAuthTests: XCTestCase {
+    func testSignInAndSettingsUsePublishedPolicyURLs() {
+        XCTAssertEqual(HelpLink.terms.absoluteString, "https://justnoise.shop/policies/terms-of-service")
+        XCTAssertEqual(HelpLink.privacy.absoluteString, "https://justnoise.shop/policies/privacy-policy")
+    }
+
     func testReturningUsersEnterLoginWithoutPairingConfirmation() {
         XCTAssertEqual(AccountStep.entry(isInitialSetup: true), .connected)
         XCTAssertEqual(AccountStep.entry(isInitialSetup: false), .login)

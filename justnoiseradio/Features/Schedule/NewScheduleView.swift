@@ -14,23 +14,40 @@ struct NewScheduleView: View {
     @State private var date = ScheduleEditorTime().earliest
     @State private var timeWindow = ScheduleEditorTime()
     @State private var needsTimeReview = false
+    @State private var repeatStart: Date?
     @State private var selectedModeId: UUID?               // primitive selection
     @State private var selectedWeekdays: Set<Weekday> = [] // 1=Sun .. 7=Sat
     @State private var didHydrate = false
+    @State private var draftID = UUID()
+    @State private var ownerAtOpen: UUID?
+    @State private var confirmDelete = false
     @State private var modeToEdit: Mode?
     @State private var creatingMode = false
 
     var editingSchedule: Schedule?
     var initialDraft: Schedule?
+    var context: ScheduleEditorContext = .schedules
 
     // Resolve the selected Mode from the id (or fall back to the VM’s default)
     private var selectedModeResolved: Mode? {
-        if let id = selectedModeId { return nfcViewModel.modes.first { $0.id == id } }
-        return nfcViewModel.selectedMode
+        context.resolveMode(in: nfcViewModel, selection: selectedModeId)
     }
 
-    private var hasTargets: Bool { selectedModeResolved?.selectedApps.hasBlockingTargets == true }
-    private var canSave: Bool { hasTargets && !nfcViewModel.scheduleStorageUnavailable }
+    private var hasTargets: Bool {
+        guard let mode = selectedModeResolved else { return false }
+        return nfcViewModel.schedulableMode(id: mode.id) != nil
+    }
+    private var oneTime: Bool { !context.requiresWeekdays && selectedWeekdays.isEmpty }
+    private var needsWeekdays: Bool { context.requiresWeekdays && selectedWeekdays.isEmpty }
+    private var canChange: Bool {
+        context.canChange(editingSchedule, owner: ownerAtOpen, in: nfcViewModel)
+    }
+
+    private var canSave: Bool {
+        guard canChange, let ownerAtOpen, let mode = selectedModeResolved, hasTargets else { return false }
+        return context.allowsSave(modeID: mode.id, weekdays: selectedWeekdays, owner: ownerAtOpen,
+                                  history: nfcViewModel.sessionHistory, schedules: nfcViewModel.schedules)
+    }
     private var modeIndex: Int? { nfcViewModel.modes.firstIndex { $0.id == selectedModeResolved?.id } }
     private var light: Color { modeIndex.map { HomeLight.color($0) } ?? .gray }
     private let field = Color(white: 0.165)
@@ -47,13 +64,17 @@ struct NewScheduleView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         details
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(selectedWeekdays.isEmpty ? "One-time schedule" : "Repeat")
-                                .font(.subheadline)
-                                .foregroundStyle(Color(white: 0.76))
+                            if scrollSummary && needsWeekdays {
+                                weekdayHint
+                            } else {
+                                Text(oneTime ? "One-time schedule" : "Repeat on")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color(white: 0.76))
+                            }
                             RepeatWeekdayPicker(selected: $selectedWeekdays)
                         }
                         datePickers
-                        if scrollSummary { summary }
+                        if scrollSummary && !needsWeekdays { summary }
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 20)
@@ -76,10 +97,21 @@ struct NewScheduleView: View {
                     } else if !scrollSummary {
                         summary
                     }
-                    Button("Save schedule", action: save)
-                        .buttonStyle(JNPrimaryButton())
-                        .disabled(!canSave)
-                        .opacity(canSave ? 1 : 0.45)
+                    Button(action: save) {
+                        if let repeatStart {
+                            Text("Save from \(repeatStart.formatted(.dateTime.month(.abbreviated).day()))")
+                        } else {
+                            Text("Save schedule")
+                        }
+                    }
+                    .buttonStyle(JNPrimaryButton())
+                    .disabled(!canSave)
+                    .opacity(canSave ? 1 : 0.45)
+                    if case .mode = context, editingSchedule != nil {
+                        Button("Delete schedule", role: .destructive) { confirmDelete = true }
+                            .frame(minHeight: 44)
+                            .disabled(!canChange)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
@@ -97,16 +129,31 @@ struct NewScheduleView: View {
                 }
             }
             .onAppear(perform: hydrate)
-            .onChange(of: selectedWeekdays.isEmpty) { _, isOneTime in
-                if isOneTime { refreshStart() }
+            .onChange(of: nfcViewModel.historyOwner) { _, _ in dismiss() }
+            .onChange(of: selectedWeekdays) { _, _ in
+                if oneTime { refreshStart() }
+                refreshRepeatPreview()
             }
-            .alert("Review the new start time", isPresented: $needsTimeReview) {
+            .onChange(of: date) { _, _ in refreshRepeatPreview() }
+            .alert("Delete schedule?", isPresented: $confirmDelete) {
+                Button("Delete schedule", role: .destructive) {
+                    guard canChange, let editingSchedule else { return }
+                    nfcViewModel.deleteSchedules(byIDs: [editingSchedule.id])
+                    if !nfcViewModel.schedules.contains(where: { $0.id == editingSchedule.id }) { dismiss() }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Review the start time", isPresented: $needsTimeReview) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("The previous time is too close or has passed. Check the new date and time before saving.")
+                if let repeatStart {
+                    Text("Your first session would be \(repeatStart.formatted(.dateTime.weekday(.wide).month().day().hour().minute())). Check the date before saving.")
+                } else {
+                    Text("The previous time is too close or has passed. Check the new date and time before saving.")
+                }
             }
             .sheet(item: $modeToEdit) { mode in
-                EditModeView(mode: mode)
+                EditModeView(mode: mode, allowsScheduling: false)
             }
             .sheet(isPresented: $creatingMode, onDismiss: {
                 if let first = nfcViewModel.modes.first { selectedModeId = first.id }
@@ -117,8 +164,24 @@ struct NewScheduleView: View {
         .preferredColorScheme(.dark)
     }
 
+    private var weekdayHint: some View {
+        Text("Choose at least one day.")
+            .font(.subheadline)
+            .foregroundStyle(Color(white: 0.84))
+            .accessibilityIdentifier("schedule.summary")
+    }
+
     @ViewBuilder private var summary: some View {
-        if let mode = selectedModeResolved {
+        if needsWeekdays {
+            weekdayHint.frame(maxWidth: .infinity)
+        } else if let repeatStart {
+            Text("First available start\n\(repeatStart.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))")
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("schedule.firstStart")
+        } else if let mode = selectedModeResolved {
             Text(verbatim: ScheduleEditorSummary.text(
                 mode: mode.name, date: date, weekdays: selectedWeekdays,
                 enabled: editingSchedule?.isEnabled ?? true
@@ -146,44 +209,35 @@ struct NewScheduleView: View {
                     .tint(light.mix(with: .white, by: 0.35))
                     .frame(minHeight: 52)
                 Divider()
-                Menu {
-                    ForEach(nfcViewModel.modes) { mode in
-                        Button {
-                            selectedModeId = mode.id
-                        } label: {
-                            if mode.id == selectedModeResolved?.id {
-                                Label(mode.name, systemImage: "checkmark")
-                            } else {
-                                Text(mode.name)
+                if context.pinnedModeID != nil {
+                    modeLabel.accessibilityElement(children: .combine)
+                } else {
+                    Menu {
+                        ForEach(nfcViewModel.modes) { mode in
+                            Button {
+                                selectedModeId = mode.id
+                            } label: {
+                                if mode.id == selectedModeResolved?.id {
+                                    Label(mode.name, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.name)
+                                }
                             }
                         }
+                    } label: {
+                        modeLabel
                     }
-                } label: {
-                    HStack(spacing: 10) {
-                        Text("Mode").foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        if modeIndex != nil {
-                            Circle().fill(light).frame(width: 12, height: 12)
-                                .shadow(color: light.opacity(0.7), radius: 5)
-                        }
-                        Text(selectedModeResolved?.name ?? "Select a mode")
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(minHeight: 52)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .disabled(nfcViewModel.modes.isEmpty)
                 }
-                .buttonStyle(.plain)
-                .disabled(nfcViewModel.modes.isEmpty)
             }
             .padding(.horizontal, 16)
             .background(field, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             if !hasTargets {
                 Group {
-                    if nfcViewModel.modes.isEmpty {
+                    if context.pinnedModeID != nil {
+                        Text("Save this mode with apps or sites before scheduling.")
+                    } else if nfcViewModel.modes.isEmpty {
                         Button("Create a mode", systemImage: "plus") { creatingMode = true }
                     } else if let mode = selectedModeResolved {
                         Button("Edit mode to add apps or sites", systemImage: "pencil") {
@@ -202,9 +256,30 @@ struct NewScheduleView: View {
         }
     }
 
+    private var modeLabel: some View {
+        HStack(spacing: 10) {
+            Text("Mode").foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if modeIndex != nil {
+                Circle().fill(light).frame(width: 12, height: 12)
+                    .shadow(color: light.opacity(0.7), radius: 5)
+            }
+            Text(selectedModeResolved?.name ?? "Select a mode")
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+            if context.pinnedModeID == nil {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+    }
+
     private var datePickers: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if selectedWeekdays.isEmpty {
+            if oneTime {
                 DatePicker("Date", selection: Binding(
                     get: { date },
                     set: { date = timeWindow.validStart($0) }
@@ -213,47 +288,53 @@ struct NewScheduleView: View {
                     .frame(minHeight: 44)
                 Divider()
             }
-            CustomTimePicker(date: $date, earliest: selectedWeekdays.isEmpty ? timeWindow.earliest : nil)
+            CustomTimePicker(date: $date, earliest: oneTime ? timeWindow.earliest : nil)
         }
         .padding(16)
         .background(field, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     // MARK: - Actions
-    private func save() {
-        guard canSave, let mode = selectedModeResolved else { return }
-        // A draft can stay open through a clock change, or while editing a mode.
-        // Never save a different start than the one the user just reviewed.
-        if selectedWeekdays.isEmpty && !refreshStart() {
-            needsTimeReview = true
-            return
-        }
-
-        let isEnabled = editingSchedule?.isEnabled ?? true
-
-        let schedule = Schedule(
-            id: editingSchedule?.id ?? UUID(),
+    private func draft(for mode: Mode) -> Schedule {
+        Schedule(
+            id: editingSchedule?.id ?? draftID,
             name: name.isEmpty ? "Schedule" : name,
             modeId: mode.id,
             date: date,
             repeatWeekdays: Array(selectedWeekdays.sorted()),
-            isEnabled: isEnabled,
+            isEnabled: editingSchedule?.isEnabled ?? true,
             lastFireDate: editingSchedule?.lastFireDate
         )
+    }
 
-        if editingSchedule == nil {
-            nfcViewModel.addSchedule(schedule)
-            if !nfcViewModel.scheduleStorageUnavailable {
-                Analytics.capture("schedule_created", props: [
-                    "source": initialDraft == nil ? "schedules" : "session_complete",
-                    "recurring": !schedule.repeatWeekdays.isEmpty
-                ])
-            }
-        } else {
-            nfcViewModel.updateSchedule(schedule)
+    private func refreshRepeatPreview() {
+        repeatStart = selectedModeResolved.flatMap {
+            ScheduleEditorTime.repeatStartToReview(for: draft(for: $0))
+        }
+    }
+
+    private func save() {
+        guard canSave, let mode = selectedModeResolved else { return }
+        // A draft can stay open through a clock change, or while editing a mode.
+        // Never save a different start than the one the user just reviewed.
+        if oneTime && !refreshStart() {
+            repeatStart = nil
+            needsTimeReview = true
+            return
         }
 
-        if !nfcViewModel.scheduleStorageUnavailable { dismiss() }
+        let schedule = draft(for: mode)
+        if let first = ScheduleEditorTime.repeatStartToReview(for: schedule, confirmed: repeatStart) {
+            repeatStart = first
+            needsTimeReview = true
+            return
+        }
+
+        let saved = context.save(schedule, replacing: editingSchedule, owner: ownerAtOpen,
+                                 in: nfcViewModel) { source, recurring in
+            Analytics.capture("schedule_created", props: ["source": source, "recurring": recurring])
+        }
+        if saved { dismiss() }
     }
 
 
@@ -261,15 +342,20 @@ struct NewScheduleView: View {
         // Returning from a mode repair must preserve the unsaved date, weekdays and name.
         guard !didHydrate else { return }
         didHydrate = true
+        ownerAtOpen = nfcViewModel.historyOwner
         if let s = editingSchedule ?? initialDraft {
             name = s.name
             date = Calendar.current.dateInterval(of: .minute, for: s.date)?.start ?? s.date
-            selectedWeekdays = Set(s.repeatWeekdays)
+            selectedWeekdays = context.requiresWeekdays ? [] : Set(s.repeatWeekdays)
             selectedModeId = s.modeId
+        } else if let id = context.pinnedModeID {
+            selectedModeId = id
+            name = selectedModeResolved?.name ?? ""
         } else {
             selectedModeId = nfcViewModel.selectedMode?.id
         }
-        if selectedWeekdays.isEmpty { refreshStart() }
+        if oneTime { refreshStart() }
+        refreshRepeatPreview()
     }
 
     @discardableResult
@@ -286,13 +372,14 @@ struct NewScheduleView: View {
 /// One local five-minute grid for the wheels, preview, Save and re-enabling.
 struct ScheduleEditorTime {
     static let step = 5
+    // Leave a second for the debounced handoff to Device Activity.
+    private static let leadTime = DeviceActivityBridge.minLeadSeconds + 1
     let earliest: Date
     private let calendar: Calendar
 
     init(now: Date = Date(), calendar: Calendar = .current) {
         self.calendar = calendar
-        // Leave a second for the debounced handoff to Device Activity.
-        let cutoff = now.addingTimeInterval(DeviceActivityBridge.minLeadSeconds + 1)
+        let cutoff = now.addingTimeInterval(Self.leadTime)
         let minute = calendar.dateInterval(of: .minute, for: cutoff)?.start ?? cutoff
         let remainder = calendar.component(.minute, from: minute) % Self.step
         let advance = remainder == 0 && minute == cutoff ? 0 : Self.step - remainder
@@ -302,6 +389,33 @@ struct ScheduleEditorTime {
     func validStart(_ proposed: Date) -> Date {
         let minute = calendar.dateInterval(of: .minute, for: proposed)?.start ?? proposed
         return max(minute, earliest)
+    }
+
+    static func repeatStartToReview(
+        for schedule: Schedule, confirmed: Date? = nil, now: Date = Date(),
+        calendar: Calendar = .current, registeredIn suite: UserDefaults? = JNShared.suite
+    ) -> Date? {
+        guard schedule.isEnabled, !schedule.repeatWeekdays.isEmpty,
+              let next = DeviceActivityBridge.nextRepeat(for: schedule, now: now, calendar: calendar,
+                                                         registeredIn: suite, leadTime: leadTime) else { return nil }
+        guard let confirmed else { return next.skipped ? next.fire : nil }
+        // Check the date on the button against both sides of the debounced handoff.
+        guard next.fire == confirmed,
+              DeviceActivityBridge.nextFireDate(for: schedule, now: now, calendar: calendar,
+                                                registeredIn: suite) == confirmed else { return next.fire }
+        return nil
+    }
+
+    static func reviewWhenEnabling(
+        _ schedule: Schedule, now: Date = Date(), calendar: Calendar = .current
+    ) -> Schedule? {
+        var draft = schedule
+        draft.isEnabled = true
+        draft.lastFireDate = nil
+        if draft.repeatWeekdays.isEmpty {
+            return draft.date < Self(now: now, calendar: calendar).earliest ? draft : nil
+        }
+        return repeatStartToReview(for: draft, now: now, calendar: calendar, registeredIn: nil) == nil ? nil : draft
     }
 }
 

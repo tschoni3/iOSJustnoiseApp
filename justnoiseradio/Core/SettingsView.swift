@@ -4,6 +4,14 @@
 
 import SwiftUI
 
+enum HelpLink {
+    static let feedback = URL(string: "https://justnoise.featurebase.app/")!
+    static let review = URL(string: "https://apps.apple.com/app/id6740924409?action=write-review")!
+    static let about = URL(string: "https://justnoise.shop/pages/about-us")!
+    static let privacy = URL(string: "https://justnoise.shop/policies/privacy-policy")!
+    static let terms = URL(string: "https://justnoise.shop/policies/terms-of-service")!
+}
+
 struct SettingsView: View {
     enum Page: Hashable { case strictMode, guide, emergency, account, help }
 
@@ -17,11 +25,10 @@ struct SettingsView: View {
     @State private var showIntroduction = false
     #if JN_FIRST_SESSION_REVIEW
     // Opt-in on the local review build only. Never change onboarding or pairing flags.
+    @State private var showWelcomePreview = false
     var onTryFirstSession: (() -> Void)? = nil
-
-    private var canTryFirstSession: Bool {
-        !nfcViewModel.isAppsBlocked && !nfcViewModel.scanningZap
-            && nfcViewModel.selectedMode?.selectedApps.hasBlockingTargets == true
+    private var canTryOnboarding: Bool {
+        accountID != nil && nfcViewModel.isActivated && !nfcViewModel.isAppsBlocked && !nfcViewModel.scanningZap
     }
     #endif
     @State var path: [Page] = []
@@ -32,6 +39,7 @@ struct SettingsView: View {
     @State private var showDeleteGemsConfirm = false
     @State private var gemsAccountID: UUID?
     @State private var isDeleting = false
+    @State private var isSigningOut = false
     @State private var deleteError: String?
 
     private var accountID: UUID? { authSessionStore.state.authenticatedAccount?.id }
@@ -46,14 +54,6 @@ struct SettingsView: View {
     private let deleter = AccountDeletionService(
         functionURL: SupabaseManager.shared.deleteAccountFunctionURL
     )
-
-    private enum HelpLink {
-        static let feedback = URL(string: "https://justnoise.featurebase.app/")!
-        static let review = URL(string: "https://apps.apple.com/app/id6740924409?action=write-review")!
-        static let about = URL(string: "https://justnoise.shop/pages/about-us")!
-        static let privacy = URL(string: "https://justnoise.shop/policies/privacy-policy")!
-        static let terms = URL(string: "https://justnoise.shop/policies/terms-of-service")!
-    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -78,14 +78,13 @@ struct SettingsView: View {
                     }
 
                     #if JN_FIRST_SESSION_REVIEW
-                    if let onTryFirstSession {
-                        Button {
-                            guard canTryFirstSession else { return }
-                            onTryFirstSession()
-                        } label: {
-                            SettingsActionLabel("Try first session", symbol: "chevron.forward")
+                    Button { showWelcomePreview = true } label: {
+                        SettingsActionLabel("Preview welcome screen", symbol: "film")
+                    }
+                    if let onTryFirstSession, canTryOnboarding {
+                        Button(action: onTryFirstSession) {
+                            SettingsActionLabel("Try onboarding", symbol: "chevron.forward")
                         }
-                        .disabled(!canTryFirstSession)
                     }
                     #endif
 
@@ -122,6 +121,11 @@ struct SettingsView: View {
             .fullScreenCover(isPresented: $showIntroduction) {
                 OnboardingVideoOverlay()
             }
+            #if JN_FIRST_SESSION_REVIEW
+            .fullScreenCover(isPresented: $showWelcomePreview) {
+                WelcomeScreenPreview()
+            }
+            #endif
         }
         .preferredColorScheme(.dark)
         .onChange(of: accountID, initial: true) { _, owner in
@@ -151,16 +155,23 @@ struct SettingsView: View {
 
             Section {
                 Button("Sign out") {
+                    guard !nfcViewModel.scanningZap,
+                          !StrictMode.sessionRunning(in: JNShared.suite, local: nfcViewModel.isAppsBlocked) else {
+                        deleteError = "Finish your current scan or session before signing out."
+                        return
+                    }
+                    isSigningOut = true
                     Task {
+                        defer { isSigningOut = false }
                         do {
                             try await SupabaseManager.shared.signOut()
                         } catch {
-                            print("Error during sign out: \(error)")
+                            deleteError = "Couldn’t sign out. Please try again."
                         }
                     }
                 }
                 .foregroundStyle(.red)
-                .disabled(isDeleting)
+                .disabled(isDeleting || isSigningOut)
             }
 
             if let owner = gemsAccountID, owner == accountID {
@@ -182,7 +193,7 @@ struct SettingsView: View {
                 Button("Delete Account", role: .destructive) {
                     showDeleteConfirm = true
                 }
-                .disabled(isDeleting || accountID == nil)
+                .disabled(isDeleting || isSigningOut || accountID == nil)
                 .alert("Delete Account?", isPresented: $showDeleteConfirm, presenting: accountID) { owner in
                     Button("Cancel", role: .cancel) {}
                     Button("Delete", role: .destructive) { Task { await deleteAccountFlow(for: owner) } }

@@ -245,7 +245,7 @@ required_colors = {
     "text.shield.secondary",
     "action.zap.stop.background",
     "action.zap.stop.label",
-    "accent.noiseRewind",
+    "accent.primary",
     "history.dot.empty",
     "history.dot.light",
     "history.dot.medium",
@@ -263,7 +263,7 @@ for key, value in colors.items():
         fail(f"tokens.colors.{key} must be an uppercase #RRGGBB or #RRGGBBAA value")
 
 if "accent.zap" in colors:
-    fail("tokens.colors.accent.zap is ambiguous; use action.zap.stop.background or accent.noiseRewind")
+    fail("tokens.colors.accent.zap is ambiguous; use action.zap.stop.background or accent.primary")
 
 
 def decode_contract_color(value: str):
@@ -279,10 +279,10 @@ if colors["action.zap.stop.background"] != "#FFFF00E6":
     fail("tokens.colors.action.zap.stop.background must preserve iOS yellow at 0.9 alpha as #FFFF00E6")
 if decode_contract_color(colors["action.zap.stop.background"]) != (255, 255, 0, 230):
     fail("Zap stop-action RGBA decoding changed")
-if colors["accent.noiseRewind"] != "#DDFF00":
-    fail("tokens.colors.accent.noiseRewind must preserve the characterized #DDFF00 accent")
-if decode_contract_color(colors["accent.noiseRewind"]) != (221, 255, 0, 255):
-    fail("Noise Rewind RGBA decoding changed")
+if colors["accent.primary"] != "#DDFF00":
+    fail("tokens.colors.accent.primary must preserve the characterized #DDFF00 accent")
+if decode_contract_color(colors["accent.primary"]) != (221, 255, 0, 255):
+    fail("Primary accent RGBA decoding changed")
 expected_history_dot_colors = {
     "history.dot.empty": "#EBEBEB",
     "history.dot.light": "#C0C0C0",
@@ -302,7 +302,6 @@ strings = require_mapping(copy.get("strings"), "copy.strings")
 required_copy_keys = {
     "brand.displayName",
     "navigation.zap",
-    "navigation.capture",
     "zap.idle.title",
     "zap.idle.subtitle",
     "zap.active.title",
@@ -363,6 +362,14 @@ if story.get("initialMode") not in story.get("presets", []):
 refined = require_mapping(story.get("iosRefined"), "iosRefined")
 if refined.get("screens") != ["hook", "hours", "life", "reclaim", "ideas", "meet"]:
     fail("Refined iOS onboarding must preserve the six story steps")
+if refined.get("afterMeet") != ["screenTime", "pair", "connected", "signInIfNeeded", "chooseApps", "startWithZap", "activeGuide", "endWithZap", "home"]:
+    fail("Activate Zap must request Screen Time before pairing and the first end scan must lead Home")
+if not refined.get("welcomeTitle"):
+    fail("Refined iOS onboarding needs a welcome title for sign-in after pairing")
+for name in ("WelcomeMoments.mp4", "WelcomeMoments.jpg"):
+    media = root / "justnoiseradio/Features/Auth" / name
+    if not media.is_file() or not media.stat().st_size:
+        fail(f"missing iOS welcome media {name}")
 if {entry["hours"] for entry in refined["examples"]} != {1, 5, 7, 16}:
     fail("check the Refined daily estimate boundaries and worked examples")
 for entry in refined["examples"]:
@@ -371,6 +378,21 @@ for entry in refined["examples"]:
     if (entry["targetMinutes"] != target or entry["phoneMonths"] != hours * story["months"] // 24
             or entry["recoveredMonths"] != ((hours * 60 - target) * story["months"] + 720) // 1440):
         fail("Refined iOS estimates must use the same calendar months as the dots")
+if (story["lossYears"] != round(story["years"] * story["lossHoursPerDay"] / story["wakingHoursPerDay"])
+        or story["savedWholeYears"] != story["years"] * story["savedMinutesPerDay"] // (60 * story["wakingHoursPerDay"])):
+    fail("onboarding time figures do not match the stated waking-hour assumptions")
+for stage, figure in (("life", f"{story['years']} years"), ("loss", f"{story['lossYears']} years"),
+                      ("return", f"{story['savedWholeYears']}+ years")):
+    if strings.get(f"onboarding.{stage}.fig") != figure:
+        fail(f"onboarding.{stage} figure must match the worked example")
+    if f"accent.onboarding.{stage}" not in colors:
+        fail(f"missing accent for onboarding.{stage}")
+for media in (
+    root / "justnoiseradio/Features/Onboarding/jn_meet_loop.mp4",
+    root / "product/design/legacy-ios/jn_intro_apps.imageset/jn_intro_apps.png",
+):
+    if not media.is_file() or not media.stat().st_size:
+        fail(f"missing onboarding media {media.name}")
 
 selection_cases = require_list(
     fixtures.get("targetSelectionValidity"),
@@ -948,13 +970,43 @@ required_document_fragments = {
         'private var tourPhase: TourPhase = .none',
         'title: "Pick a Mode"',
         'title: "Start Your Session"',
+        'FirstFocusAppsView(mode: setup.draft',
+        'firstZapPhase = firstZapPhase.updated(blocked: blocked, manual: nfcViewModel.hasManualSession)',
+        'FirstZapGuide(',
+    ),
+    "justnoiseradio/Features/Onboarding/FirstModeAppsPage.swift": (
+        'JNHeading("Create your first mode",',
+        '.familyActivityPicker(isPresented: $showPicker, selection: $pickerSelection)',
+        'SuggestedAppIcon(token: $0',
+        'icon(app.id).equatable()',
+        'Text(verbatim: app.name)',
+        'app.toggle(in: &selected)',
+        'Button("Save mode", action: save)',
+    ),
+    "justnoiseradio/Features/Onboarding/FirstZapGuide.swift": (
+        'ZapTimerFont.font(size: 104)',
+        'Scan to start session',
+        '.allowsHitTesting(!scanning)',
+    ),
+    "justnoiseradio/Features/Onboarding/ZapAccessGate.swift": (
+        'await access.activateTapped(',
+        'center.requestAuthorization(for: .individual)',
+    ),
+    "justnoiseradio/Features/Auth/SignInView.swift": (
+        f'AccountHeading("{refined["welcomeTitle"]}")',
+    ),
+    "justnoiseradio/Features/Onboarding/ZapConnectionView.swift": (
+        'onContinue()',
+        '"Your Zap is connected"',
+        'Text(Self.connectedTitle)',
+        'timing.begin(freshScan: freshScan, at: Date())',
     ),
     "justnoiseradio/Features/Onboarding/OnboardingStory.swift": (
         'struct OnboardingView: View',
         'struct JNTimeDots: View',
         'JNStoryIllustrations(index:',
         'JNStoryZapArtwork(tint:',
-        'case .meet: "Set up my Zap"',
+        'case .meet: "Activate Zap"',
     ),
     "justnoiseradio/Features/Onboarding/OnboardingZapArtwork.swift": (
         'HomeZapModel(angle:',
@@ -962,12 +1014,12 @@ required_document_fragments = {
     "justnoiseradio/Features/Onboarding/OnboardingView.swift": (
         'struct OnboardingVideoOverlay: View',
         'forResource: "JN_onboarding_intro"',
-        'struct FirstModeSetupView: View',
-        'nfcViewModel.selectedMode = mode',
     ),
     "justnoiseradio/Features/Onboarding/NFCActivationView.swift": (
         '.fullScreenCover(isPresented: $showIntroduction',
-        'guard scanAfterIntroduction else { return }',
+        'guard activateAfterIntroduction else { return }',
+        'ZapAccessGate(proceed: startPairing)',
+        'nfcViewModel.startScanning(purpose: .activation)',
     ),
 }
 for relative, fragments in required_document_fragments.items():
@@ -975,6 +1027,10 @@ for relative, fragments in required_document_fragments.items():
     for fragment in fragments:
         if fragment not in document_text:
             fail(f"{relative} is missing required contract marker: {fragment!r}")
+
+first_mode = (root / "justnoiseradio/Features/Onboarding/FirstModeAppsPage.swift").read_text(encoding="utf-8")
+if any(item in first_mode for item in ("SuggestedAppsSection(", "BlockedAppsCard(", "Label(token)")):
+    fail("First-mode onboarding keeps system icons separate from the tappable list labels")
 
 workflow_text = workflow_path.read_text(encoding="utf-8")
 for required_path_filter in (

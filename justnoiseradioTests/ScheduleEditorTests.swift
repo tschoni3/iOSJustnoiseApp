@@ -3,6 +3,59 @@ import XCTest
 @testable import justnoiseradio
 
 final class ScheduleEditorTests: XCTestCase {
+    func testCloseRepeatReviewsTheFirstDateAndKeepsTheChosenTime() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let monday = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-04T11:05:00Z"))
+        let wednesday = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: monday))
+        let plan = Schedule(name: "Focus", modeId: UUID(), date: monday, repeatWeekdays: [2, 4])
+        for seconds in [90.5, 89, 60, 30, 29, 5] {
+            let now = monday.addingTimeInterval(-seconds)
+            let review = ScheduleEditorTime.repeatStartToReview(for: plan, now: now,
+                                                                calendar: calendar, registeredIn: nil)
+            XCTAssertEqual(review, wednesday)
+            let confirmedAt = now.addingTimeInterval(1)
+            XCTAssertNil(ScheduleEditorTime.repeatStartToReview(for: plan, confirmed: review, now: confirmedAt,
+                                                               calendar: calendar, registeredIn: nil))
+            XCTAssertEqual(DeviceActivityBridge.nextFireDate(for: plan, now: confirmedAt.addingTimeInterval(0.3),
+                                                            calendar: calendar), review)
+        }
+        XCTAssertNil(ScheduleEditorTime.repeatStartToReview(for: plan, now: monday.addingTimeInterval(-91),
+                                                           calendar: calendar, registeredIn: nil))
+        // A fast tap during the handoff second cannot authorize an earlier registration.
+        XCTAssertEqual(ScheduleEditorTime.repeatStartToReview(for: plan, confirmed: wednesday,
+                                                             now: monday.addingTimeInterval(-90.5),
+                                                             calendar: calendar, registeredIn: nil), wednesday)
+        XCTAssertNil(ScheduleEditorTime.repeatStartToReview(for: plan, now: monday,
+                                                           calendar: calendar, registeredIn: nil))
+        // A confirmation left open past its first date must not authorize a different start.
+        XCTAssertEqual(ScheduleEditorTime.repeatStartToReview(for: plan, confirmed: wednesday, now: wednesday,
+                                                             calendar: calendar, registeredIn: nil),
+                       calendar.date(byAdding: .day, value: 7, to: monday))
+    }
+
+    func testReenablingACloseRepeatRequiresReviewAndCancelLeavesItDisabled() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let fire = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-04T12:05:00Z"))
+        let now = fire.addingTimeInterval(-5)
+        let off = Schedule(name: "Focus", modeId: UUID(), date: fire, repeatWeekdays: [2],
+                           isEnabled: false, lastFireDate: fire.addingTimeInterval(-604800))
+        XCTAssertNil(ScheduleEditorTime.repeatStartToReview(for: off, now: now, calendar: calendar, registeredIn: nil))
+        let draft = try XCTUnwrap(ScheduleEditorTime.reviewWhenEnabling(off, now: now, calendar: calendar))
+        XCTAssertEqual(draft.id, off.id)
+        XCTAssertTrue(draft.isEnabled)
+        XCTAssertNil(draft.lastFireDate)
+        XCTAssertEqual(draft.date, fire)
+        XCTAssertFalse(off.isEnabled)
+        XCTAssertNotNil(off.lastFireDate)
+        XCTAssertEqual(ScheduleEditorTime.repeatStartToReview(for: draft, now: now, calendar: calendar,
+                                                             registeredIn: nil),
+                       calendar.date(byAdding: .day, value: 7, to: fire))
+        XCTAssertNil(ScheduleEditorTime.reviewWhenEnabling(off, now: fire.addingTimeInterval(-180),
+                                                          calendar: calendar))
+    }
+
     func testOneTimeWheelPreviewAndSystemStartAgree() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))

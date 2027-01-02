@@ -39,7 +39,7 @@ enum ShieldPresentation {
             backgroundBlurStyle: .dark,
             backgroundColor: UIColor(white: 20 / 255, alpha: 1),
             icon: icon,
-            title: .init(text: gap + "THIS IS\nJUSTNOISE.", color: .white),
+            title: .init(text: gap + "THIS IS\nJUSTNOISE", color: .white),
             subtitle: .init(text: message, color: UIColor(white: 199 / 255, alpha: 1)),
             primaryButtonLabel: .init(text: "Be right back", color: UIColor(white: 13 / 255, alpha: 1)),
             primaryButtonBackgroundColor: .white

@@ -24,6 +24,7 @@ struct ActiveZapHome: View {
     let modeIndex: Int
     let strict: Bool
     let elapsed: TimeInterval
+    var hasSessionClock = true
     let history: [Session]
     let scan: () -> Void
     let hold: () -> Void
@@ -37,6 +38,7 @@ struct ActiveZapHome: View {
     @State private var pressing = false
 
     private var accent: Color { HomeLight.color(modeIndex) }
+    private var canEnd: Bool { !hasSessionClock || AccidentalStopGuard.allowsStop(elapsedSeconds: elapsed) }
     private var panel: RoundedRectangle { RoundedRectangle(cornerRadius: 44, style: .continuous) }
 
     var body: some View {
@@ -60,6 +62,8 @@ struct ActiveZapHome: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(!canEnd)
+            .opacity(canEnd ? 1 : 0.45)
             .padding(.horizontal, 12)
         }
         .foregroundStyle(.white)
@@ -70,7 +74,7 @@ struct ActiveZapHome: View {
         .frame(maxWidth: .infinity)
         .background(Color(white: 0.043).ignoresSafeArea())
         .toolbar {
-            ToolbarItem(placement: .principal) { JustnoiseToolbarLogo(height: 18) }
+            ToolbarItem(placement: .principal) { JustNoiseWordmark.toolbar }
             ToolbarItem(placement: .navigationBarTrailing) { EmergencyUnzapButton() }
         }
         .toolbarTitleDisplayMode(.inline)
@@ -90,7 +94,7 @@ struct ActiveZapHome: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
-        .padding(.top, typeSize.isAccessibilitySize ? 20 : 32)
+        .padding(.top, typeSize.isAccessibilitySize ? 20 : 28)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
     }
@@ -181,12 +185,13 @@ struct ActiveZapHome: View {
             .scaleEffect(pressing && !reduceMotion ? 0.965 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: pressing)
             .contentShape(Circle())
-            .onTapGesture(perform: scan)
+            .onTapGesture { if canEnd { scan() } }
             .onLongPressGesture(pressing: { pressing = $0 }, perform: hold)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Unzap Phone")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { scan() }
+            .accessibilityAction { if canEnd { scan() } }
+            .disabled(!canEnd)
             .coachMarkTarget(id: "scan")
     }
 

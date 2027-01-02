@@ -118,7 +118,9 @@
     class NFCViewModel: NSObject, ObservableObject, @preconcurrency NFCTagReaderSessionDelegate {
 
         @Published var sessionHistory: [Session] = []
-        @Published var isAppsBlocked: Bool = false
+        @Published var isAppsBlocked: Bool = false {
+            didSet { if isAppsBlocked { pendingRoutineID = nil } }
+        }
         @Published var elapsedTime: TimeInterval = 0
         @Published var isActivated: Bool = false
         @Published var activeAlert: UnifiedAlert?  // Unified alert state
@@ -159,6 +161,8 @@
         @Published private var session: NFCTagReaderSession?
         var store = ManagedSettingsStore()
         private var sessionStartDate: Date?
+        // A restored session can be blocked even if its clock could not be recovered.
+        var hasSessionClock: Bool { sessionStartDate != nil }
 
         var scanningZap: Bool { session != nil }
 
@@ -183,30 +187,86 @@
         }
         #endif
         private var isReadingTag = false
-        private let selectedModeKey = "selectedModeID"
-        private let scheduleStore: ScheduleStore
+        private let baseStore: ScheduleStore
+        private var local: UserDefaults { baseStore.legacyDefaults }
+        private var workspace: FocusWorkspace?
+        private var hasResolvedAccount = false
+        private var canUseSetup: Bool { !hasResolvedAccount || workspace != nil }
+        private func setupKey(_ key: String) -> String { workspace?.key(key) ?? key }
+        private var selectedModeKey: String { setupKey("selectedModeID") }
+        private var scheduleStore: ScheduleStore {
+            guard let workspace else { return baseStore }
+            return ScheduleStore(sharedDefaults: baseStore.sharedDefaults, legacyDefaults: local,
+                                 storageKey: workspace.key(SharedKeys.allSchedulesKey))
+        }
         @Published private(set) var historyOwner: UUID?
 
         @MainActor func selectHistoryOwner(_ owner: UUID?) {
-            guard owner != historyOwner else { return }
+            guard !hasResolvedAccount || owner != historyOwner else { return }
+            pendingRoutineID = nil
+            if hasResolvedAccount {
+                session?.invalidate()
+                session = nil
+                scanningPurpose = nil
+                isReadingTag = false
+                endLiveActivity()
+                elapsedTimer = nil
+                sessionStartDate = nil
+                isAppsBlocked = false
+                elapsedTime = 0
+                currentSessionId = nil
+                scannedStopID = nil
+                lastStopWasEmergency = false
+                activeAlert = nil
+                pendingDisableScheduleId = nil
+                lastLocalModeChangeAt = nil
+            }
+            hasResolvedAccount = true
+            workspace = owner.map(FocusWorkspace.init(owner:))
+            isRestoring = true
+            modes = []
+            selectedMode = nil
+            savedSchedules = []
+            scheduleStorageUnavailable = false
             sessionHistory = []
             if let owner {
-                do { sessionHistory = try SessionHistoryStore(owner: owner).load() }
+                do { sessionHistory = try SessionHistoryStore(defaults: local, owner: owner).load() }
                 catch { logger.error("Could not read the saved focus sessions.") }
+                if isHydrated { loadAccountSetup() }
             }
+            isRestoring = false
             historyOwner = owner
         }
 
         var scanningPurpose: ScanningPurpose? {
             didSet {
                 if scanningPurpose == .sessionToggle {
-                    scanTarget = isAppsBlocked ? .stop(sessionStartDate) : selectedMode.map { .start($0.id) }
+                    scanTarget = isAppsBlocked
+                        ? .stop(scanStartDate, mode: selectedMode?.id, session: currentSessionId)
+                        : selectedMode.map { .start($0.id) }
                 } else {
                     scanTarget = nil
                 }
             }
         }
         private var scanTarget: ZapScanTarget?
+
+        // A damaged clock may leave a running session without a local timer.
+        // Preserve the stored timestamp as its identity so Unzap still works.
+        private var scanStartDate: Date? {
+            sessionStartDate ?? (sharedDefaults.object(forKey: SharedKeys.sessionStartKey) as? Date)
+        }
+
+        private func matchesScanTarget(_ target: ZapScanTarget) -> Bool {
+            let defaults = sharedDefaults
+            return !defaults.bool(forKey: SharedKeys.accountDeletionQuiescenceKey) && target.matches(
+                blocked: isAppsBlocked, sharedBlocked: defaults.bool(forKey: SharedKeys.isAppsBlockedKey),
+                modeID: selectedMode?.id, started: scanStartDate,
+                sharedStart: defaults.object(forKey: SharedKeys.sessionStartKey) as? Date,
+                sessionID: currentSessionId, sharedSessionID: defaults.string(forKey: activeSessionIdKey)
+            )
+        }
+
         private let logger = Logger(subsystem: "com.stilltschoni.justnoiseradioapp", category: "NFCViewModel")
         @Published var liveActivity: Activity<SessionAttributes>?
         private(set) var currentLiveActivityHandleID: String?
@@ -222,15 +282,46 @@
         private var sharedDefaults: UserDefaults { JNShared.suite }
 
         // Stable PostHog correlation ID for focus start/end, persisted across relaunch.
-        private var currentSessionId: String?
-        private let activeSessionIdKey = "jn_active_session_id_v1"
+        private(set) var currentSessionId: String?
+        private var scannedStopID: String?
+        private var pendingRoutineID: UUID?
+
+        /// Recovery can release a previous login's shields without attaching its session to a new login.
+        @MainActor private func activeHistoryOwner(in shared: UserDefaults) -> UUID? {
+            guard let historyOwner, !isLiveActivityAccountBoundaryQuiesced,
+                  shared.string(forKey: FocusWorkspace.runtimeOwnerKey) == historyOwner.uuidString,
+                  !shared.bool(forKey: SharedKeys.accountDeletionQuiescenceKey) else { return nil }
+            return historyOwner
+        }
+
+        /// A restored history or an unrelated transition back to Home must never trigger an offer.
+        @MainActor func consumeRoutineCandidate() -> Session? {
+            defer { pendingRoutineID = nil }
+            let shared = baseStore.sharedDefaults
+            guard let pendingRoutineID, !isAppsBlocked, !scheduleStorageUnavailable,
+                  activeHistoryOwner(in: shared) != nil,
+                  !shared.bool(forKey: SharedKeys.isAppsBlockedKey),
+                  let session = sessionHistory.last, session.id == pendingRoutineID,
+                  session.duration >= RoutineSuggestion.minimumDuration,
+                  session.duration < RoutineSuggestion.maximumDuration else { return nil }
+            return session
+        }
+
+        func consumeScannedStopID() -> String? {
+            defer { scannedStopID = nil }
+            return scannedStopID
+        }
+
+        // The schedule extension can start blocking without a manual Zap scan.
+        var hasManualSession: Bool { currentSessionId != nil }
+        private let activeSessionIdKey = SharedKeys.activeSessionIdKey
 
         // MARK: - Init
         override init() {
             let installationStateProvider = NFCInstallationStateProvider.live
             self.installationStateProvider = installationStateProvider
             liveActivityClient = .live
-            scheduleStore = ScheduleStore()
+            baseStore = ScheduleStore()
             emergencyUnzapCount = installationStateProvider.emergencyUnzapCount()
             super.init()
             // ⛔️ Do NOT load account data here — wait for protected data.
@@ -243,7 +334,7 @@
         ) {
             self.installationStateProvider = installationStateProvider
             self.liveActivityClient = liveActivityClient
-            self.scheduleStore = scheduleStore
+            self.baseStore = scheduleStore
             emergencyUnzapCount = installationStateProvider.emergencyUnzapCount()
             super.init()
             // Testable cold-start path; account data remains unhydrated until explicitly asked.
@@ -267,6 +358,7 @@
         @MainActor
         func quiesceForAccountDeletion() {
             isLiveActivityAccountBoundaryQuiesced = true
+            pendingRoutineID = nil
             invalidatePendingLiveActivityCreation()
 
             session?.invalidate()
@@ -277,6 +369,7 @@
             elapsedTimer = nil
             sessionStartDate = nil
             currentSessionId = nil
+            scannedStopID = nil
             elapsedTime = 0
             isAppsBlocked = false
 
@@ -306,6 +399,8 @@
             scheduleStorageUnavailable = false
 
             sessionHistory = []
+            workspace = nil
+            hasResolvedAccount = true
             historyOwner = nil
             pendingDisableScheduleId = nil
             lastLocalModeChangeAt = nil
@@ -316,6 +411,7 @@
         @MainActor
         func resumeAfterAccountSignIn() {
             isLiveActivityAccountBoundaryQuiesced = false
+            if workspace != nil { rebalanceSchedules() }
         }
 
         @objc private func _protectedDataReady() {
@@ -323,15 +419,28 @@
             _performHydration()
         }
 
-        private func _performHydration() {
-            isRestoring = true
-            // 💧 Single, deterministic load path
+        private func loadAccountSetup() {
             loadModes()              // load modes (don’t auto-pick here)
-            loadActivationStatus()
             loadSchedules()
             removeUnusedLegacyPresets()
             loadSelectedMode()       // restore last user choice if possible
+            // Resolve legacy name-based selection before replacing a generated replay name.
+            if !StrictMode.sessionRunning(in: sharedDefaults, local: isAppsBlocked),
+               let rename = FirstFocusSetup.legacyReviewRename(in: modes) {
+                modes[rename.index].name = rename.name
+                saveModes()
+                if selectedMode?.id == modes[rename.index].id {
+                    selectedMode = modes[rename.index]
+                    saveSelectedMode()
+                }
+            }
 
+        }
+
+        private func _performHydration() {
+            isRestoring = true
+            loadActivationStatus()
+            if canUseSetup { loadAccountSetup() }
             loadActiveSessionIdIfAny()
 
             isRestoring = false      // from now on, saves are allowed
@@ -426,9 +535,8 @@
                selectedMode?.id != modeID {
                 selectedMode = activeMode
             }
-            if currentSessionId == nil {
-                loadActiveSessionIdIfAny(from: sharedDefaults)
-            }
+            // A replacement session may have a different ID, or none for a schedule.
+            loadActiveSessionIdIfAny(from: sharedDefaults)
             if let start = sharedDefaults.object(forKey: SharedKeys.sessionStartKey) as? Date,
                start <= Date().addingTimeInterval(2) {
                 if start != sessionStartDate { startTimer(using: start) }
@@ -441,8 +549,33 @@
         }
 
         // MARK: - NFC
+        #if JN_FIRST_SESSION_REVIEW
+        private(set) var isPairingReview = false
+
+        /// A separate reader starts unpaired and never hydrates the installed account.
+        static func pairingReview() -> NFCViewModel {
+            let reader = NFCViewModel(
+                installationStateProvider: .init(isActivated: { false }, emergencyUnzapCount: { 0 }),
+                liveActivityClient: .live
+            )
+            reader.isPairingReview = true
+            return reader
+        }
+
+        @MainActor func cancelPairingReview() {
+            guard isPairingReview else { return }
+            let reader = session
+            session = nil
+            scanningPurpose = nil
+            reader?.invalidate()
+        }
+        #endif
+
         @MainActor
         func startScanning(purpose: ScanningPurpose) {
+            #if JN_FIRST_SESSION_REVIEW
+            guard !isPairingReview || purpose == .activation else { return }
+            #endif
             if purpose == .sessionToggle, isAppsBlocked, let start = sessionStartDate {
                 let elapsed = Date().timeIntervalSince(start)
                 if !AccidentalStopGuard.allowsStop(elapsedSeconds: elapsed) {
@@ -450,8 +583,8 @@
                     gen.notificationOccurred(.warning)
 
                     let alertItem = AlertItem(
-                        title: Text("Too Early"),
-                        message: Text("Please wait a moment — you don’t even lock in less than 3 seconds."),
+                        title: Text("Session just started"),
+                        message: Text("You can end a session three seconds after it starts."),
                         dismissAction: { self.activeAlert = nil }
                     )
                     DispatchQueue.main.async { self.activeAlert = UnifiedAlert.error(alertItem) }
@@ -534,6 +667,14 @@
                         return
                     }
                     session = nil
+                    if purpose == .sessionToggle, scanTarget.map(matchesScanTarget) != true {
+                        scanningPurpose = nil
+                        reader.invalidate(errorMessage: "Your session changed. Check Home before scanning again.")
+                        if !sharedDefaults.bool(forKey: SharedKeys.accountDeletionQuiescenceKey) {
+                            await foregroundResync()
+                        }
+                        return
+                    }
                     reader.invalidate()
                     handleAcceptedZapRead()
                     scanningPurpose = nil
@@ -556,6 +697,10 @@
             switch scanningPurpose {
             case .activation:
                 isActivated = true
+                #if JN_FIRST_SESSION_REVIEW
+                // A verified read advances only the temporary reader's UI.
+                if isPairingReview { return }
+                #endif
                 saveActivationStatus()
                 Analytics.capture("activation_successful", props: [
                     "timestamp": Date().timeIntervalSince1970
@@ -568,6 +713,10 @@
         }
 
         @MainActor func toggleAppBlocking() {
+            // Never reinterpret a Start read as Stop if a schedule fired while scanning.
+            if scanningPurpose == .sessionToggle {
+                guard let scanTarget, matchesScanTarget(scanTarget) else { return }
+            }
             if isAppsBlocked {
                 if let startDate = sessionStartDate {
                     let elapsed = Date().timeIntervalSince(startDate)
@@ -575,8 +724,8 @@
                         let gen = UINotificationFeedbackGenerator()
                         gen.notificationOccurred(.warning)
                         let alertItem = AlertItem(
-                            title: Text("Too Early"),
-                            message: Text("Please wait a moment — you don’t even lock in less than 3 seconds."),
+                            title: Text("Session just started"),
+                            message: Text("You can end a session three seconds after it starts."),
                             dismissAction: { self.activeAlert = nil }
                         )
                         DispatchQueue.main.async { self.activeAlert = UnifiedAlert.error(alertItem) }
@@ -584,14 +733,20 @@
                         return
                     }
                 }
+                let stoppedID = currentSessionId
                 unblockApplications()
+                if !isAppsBlocked { scannedStopID = stoppedID }
             } else {
+                // The reader's target is cleared as soon as this callback returns.
+                guard let target = scanTarget else { return }
                 Task {
                     do {
                         try await ensureAuthorizationAndSelection()
-                        self.blockApplications()
+                        guard matchesScanTarget(target) else { return }
+                        blockApplications()
                     } catch {
-                        self.setError(.unknown(description: error.localizedDescription))
+                        guard matchesScanTarget(target) else { return }
+                        setError(.unknown(description: error.localizedDescription))
                     }
                 }
             }
@@ -599,7 +754,6 @@
 
         // MARK: - Start/Stop (manual start still allowed)
         @MainActor func blockApplications() {
-            lastStopWasEmergency = false
             guard let mode = selectedMode else { setError(.invalidModeSelection); return }
             guard mode.selectedApps.hasBlockingTargets else { setError(.invalidModeSelection); return }
 
@@ -626,6 +780,8 @@
                 restoreBlockingState(from: defaults)
                 return
             }
+            lastStopWasEmergency = false
+            scannedStopID = nil
             startTimer(using: now)
             currentSessionId = sid
             isAppsBlocked = true
@@ -641,24 +797,12 @@
         }
 
         @MainActor func unblockApplications() {
-            let modeName = selectedMode?.name ?? "unknown"
             let sid = currentSessionId ?? UUID().uuidString
-            let durationSec: Int = {
-                if let start = sessionStartDate { return Int(Date().timeIntervalSince(start)) }
-                return Int(elapsedTime)
-            }()
-            Analytics.capture("focus_session_ended", props: [
-                "timestamp": Date().timeIntervalSince1970,
-                "session_id": sid,
-                "duration_sec": durationSec,
-                "mode": modeName
-            ])
-
-            // Only a fired marker proves that a one-off schedule ran.
-            // activeScheduleIdKey can also point to a future alarm.
-            consumeScheduleFireMarkers()
             let defaults = sharedDefaults
-            FocusSessionTransition.coordinated(in: defaults) {
+            let stopped = FocusSessionTransition.coordinated(in: defaults) { () -> Session? in
+                // Check under the monitor's lock before touching the running session.
+                if !lastStopWasEmergency, let scanTarget, !matchesScanTarget(scanTarget) { return nil }
+                let completed = completedSession(in: defaults, at: Date(), emergency: lastStopWasEmergency)
                 store.application.denyAppRemoval = nil
                 store.shield.applications = nil
                 store.shield.applicationCategories = nil
@@ -674,9 +818,22 @@
                 let armed = defaults.string(forKey: SharedKeys.activeScheduleIdKey)
                 let upcoming = schedules.first { $0.id.uuidString == armed && $0.isEnabled }
                 defaults.set(upcoming?.modeId.uuidString, forKey: SharedKeys.activeModeIdKey)
+                return completed
             }
+            guard let completed = stopped else { return }
+            if canUseSetup {
+                Analytics.capture("focus_session_ended", props: [
+                    "timestamp": Date().timeIntervalSince1970,
+                    "session_id": sid,
+                    "duration_sec": Int(completed.duration),
+                    "mode": completed.modeName ?? "unknown"
+                ])
+            }
+            // Only a fired marker proves that a one-off schedule ran.
+            // activeScheduleIdKey can also point to a future alarm.
+            consumeScheduleFireMarkers()
+            stopTimerAndSaveSession(completed)
             isAppsBlocked = false
-            let completed = stopTimerAndSaveSession()
             endLiveActivity(completedSession: completed)
             currentSessionId = nil
 
@@ -717,28 +874,64 @@
             }
         }
 
-        @MainActor private func stopTimerAndSaveSession() -> Session {
+        /// Snapshot before clearing the shared start and restoring any armed schedule's mode.
+        /// An adopted scheduled session can also have the app as its shield owner.
+        @MainActor func completedSession(in shared: UserDefaults, at end: Date, emergency: Bool) -> Session {
+            let start = sessionStartDate ?? end
+            let activeID = shared.string(forKey: SharedKeys.activeModeIdKey).flatMap(UUID.init(uuidString:))
+            let modeID = activeID == selectedMode?.id ? activeID : nil
+            let eligible: Bool
+            if let modeID, let id = currentSessionId, activeHistoryOwner(in: shared) != nil,
+               UUID(uuidString: id) != nil, isAppsBlocked, !emergency,
+               shared.bool(forKey: SharedKeys.isAppsBlockedKey),
+               shared.string(forKey: activeSessionIdKey) == id,
+               let sessionStartDate, sessionStartDate < end,
+               shared.object(forKey: SharedKeys.sessionStartKey) as? Date == sessionStartDate,
+               modes.contains(where: { $0.id == modeID }) {
+                let applied = shared.integer(forKey: SharedKeys.lastApplyEpochKey)
+                eligible = !FirstFocusSetup.isReviewMode(selectedMode)
+                    && local.string(forKey: setupKey(FirstZapSession.key)) != id
+                    && shared.string(forKey: SharedKeys.shieldOwnerKey) != "ext"
+                    && (applied == 0 || Double(applied) != floor(start.timeIntervalSince1970))
+            } else {
+                eligible = false
+            }
+            return Session(startDate: start, duration: max(0, end.timeIntervalSince(start)),
+                           modeName: selectedMode?.name, modeID: modeID, eligibleForRoutine: eligible)
+        }
+
+        @MainActor func stopTimerAndSaveSession(_ completed: Session) {
             elapsedTimer = nil
-            updateElapsedTime()
-            let completed = Session(
-                startDate: sessionStartDate ?? Date(),
-                duration: elapsedTime,
-                modeName: selectedMode?.name
-            )
+            elapsedTime = completed.duration
             sessionStartDate = nil
-            guard let historyOwner else { return completed }
-            sessionHistory.append(completed)
+            pendingRoutineID = nil
+            guard let owner = activeHistoryOwner(in: baseStore.sharedDefaults) else { return }
             do {
-                try SessionHistoryStore(owner: historyOwner).append(completed)
+                try SessionHistoryStore(defaults: local, owner: owner).append(completed)
+                sessionHistory.append(completed)
+                if completed.eligibleForRoutine == true { pendingRoutineID = completed.id }
                 logger.info("Timer stopped. Session saved.")
             } catch {
+                // Keep the existing in-memory Timeline behavior without using an unsaved row.
+                sessionHistory.append(Session(id: completed.id, startDate: completed.startDate,
+                                              duration: completed.duration, modeName: completed.modeName))
                 logger.error("Timer stopped. Could not save the focus session.")
             }
-            return completed
         }
 
         @Published private var savedSchedules: [Schedule] = []
         @Published private(set) var scheduleStorageUnavailable = false
+
+        @MainActor var scheduleEditorOwner: UUID? {
+            let shared = baseStore.sharedDefaults
+            guard !scheduleStorageUnavailable, !scanningZap,
+                  FocusSessionTransition.canStart(in: shared, local: isAppsBlocked) else { return nil }
+            return activeHistoryOwner(in: shared)
+        }
+
+        func schedulableMode(id: UUID) -> Mode? {
+            modes.first { $0.id == id && $0.selectedApps.hasBlockingTargets }
+        }
 
         // Toggles and fire markers mutate array elements directly. Only publish a change
         // after persistence succeeds. Loading and account cleanup bypass this setter.
@@ -750,6 +943,7 @@
         }
 
         func loadSchedules() {
+            guard canUseSetup else { return }
             guard let loaded = scheduleStore.load() else {
                 scheduleStorageUnavailable = true
                 return
@@ -760,7 +954,7 @@
         }
 
         private func persistSchedules(_ changes: [Schedule]) -> Bool {
-            guard !scheduleStorageUnavailable else { return false }
+            guard canUseSetup, !scheduleStorageUnavailable else { return false }
             guard scheduleStore.save(changes, replacing: savedSchedules) else {
                 scheduleStorageUnavailable = true
                 return false
@@ -770,7 +964,9 @@
         }
 
         private func rebalanceSchedules() {
-            guard !scheduleStorageUnavailable else { return }
+            guard canUseSetup, !scheduleStorageUnavailable else { return }
+            // Resume only after the authenticated container opens the monitor gate.
+            guard !(hasResolvedAccount && isRestoring) else { return }
             DeviceActivityBridge.rebalanceArming(schedules: schedules, allModes: modes, isSessionRunning: isAppsBlocked)
         }
 
@@ -798,32 +994,21 @@
             }
         }
 
-        func deleteSchedules(byIDs ids: [UUID]) {
-            guard !ids.isEmpty, persistSchedules(schedules.filter { !ids.contains($0.id) }) else { return }
+        func deleteSchedules(byIDs ids: [UUID], stop: (UUID) -> Void = DeviceActivityBridge.stop(scheduleId:)) {
+            let removed = Set(ids).intersection(schedules.map(\.id))
+            guard !removed.isEmpty, persistSchedules(schedules.filter { !removed.contains($0.id) }) else { return }
+            defer { rebalanceSchedules() }
 
-            let suite = JNShared.suite
-            let activeIdStr = suite.string(forKey: SharedKeys.activeScheduleIdKey)
-            let activeId = activeIdStr.flatMap(UUID.init(uuidString:))
-            let owner = suite.string(forKey: SharedKeys.shieldOwnerKey)
+            // All schedules share one monitor. Deleting a different mode's row must leave it armed.
+            let suite = baseStore.sharedDefaults
+            guard let rawID = suite.string(forKey: SharedKeys.activeScheduleIdKey),
+                  let activeID = UUID(uuidString: rawID), removed.contains(activeID) else { return }
             let isRunning = suite.bool(forKey: SharedKeys.isAppsBlockedKey)
-
-            for id in ids {
-                if let a = activeId, a == id, isRunning, owner == "app" {
-                    pendingDisableScheduleId = id
-                    continue
-                }
-                DeviceActivityBridge.stop(scheduleId: id)
-
-                if let a = activeId, a == id, !isRunning {
-                    suite.removeObject(forKey: SharedKeys.selectionDataKey)
-                    suite.removeObject(forKey: SharedKeys.activeModeIdKey)
-                    suite.removeObject(forKey: SharedKeys.activeScheduleIdKey)
-                    suite.removeObject(forKey: SharedKeys.plannedStartKey)
-                }
+            if isRunning, suite.string(forKey: SharedKeys.shieldOwnerKey) == "app" {
+                pendingDisableScheduleId = activeID
+                return
             }
-            suite.synchronize()
-
-            rebalanceSchedules()
+            stop(activeID)
         }
 
         @MainActor
@@ -855,7 +1040,7 @@
 
         @MainActor
         func consumeScheduleFireMarkers(in suite: UserDefaults = JNShared.suite) {
-            guard !scheduleStorageUnavailable else { return }
+            guard canUseSetup, !scheduleStorageUnavailable else { return }
 
             guard
                 let idStr = suite.string(forKey: SharedKeys.lastFiredScheduleIdKey),
@@ -885,6 +1070,7 @@
         // MARK: - Live Activity
         @MainActor
         func startLiveActivity() {
+            guard canUseSetup else { endLiveActivity(); return }
             guard isLiveActivityAccountBoundaryQuiesced == false else { return }
             guard liveActivityClient.areActivitiesEnabled() else { return }
             guard liveActivityCreationTask == nil else { return }
@@ -1002,9 +1188,7 @@
         }
 
         private func loadActiveSessionIdIfAny(from sharedDefaults: UserDefaults = JNShared.suite) {
-            if let sid = sharedDefaults.string(forKey: activeSessionIdKey), !sid.isEmpty {
-                currentSessionId = sid
-            }
+            currentSessionId = sharedDefaults.string(forKey: activeSessionIdKey).flatMap { $0.isEmpty ? nil : $0 }
         }
 
         // MARK: - Alerts & Errors
@@ -1016,13 +1200,7 @@
                     title: Text(help.title), message: Text(help.message),
                     dismissAction: nil,
                     retryScan: { [weak self] in
-                        guard let self, !self.scanningZap,
-                              target.matches(
-                                blocked: self.isAppsBlocked,
-                                sharedBlocked: self.sharedDefaults.bool(forKey: SharedKeys.isAppsBlockedKey),
-                                modeID: self.selectedMode?.id, started: self.sessionStartDate,
-                                sharedStart: self.sharedDefaults.object(forKey: SharedKeys.sessionStartKey) as? Date
-                              ) else { return }
+                        guard let self, !self.scanningZap, self.matchesScanTarget(target) else { return }
                         self.startScanning(purpose: .sessionToggle)
                     }
                 )
@@ -1036,6 +1214,9 @@
             activeAlert = UnifiedAlert.error(alertItem)
             logger.error("Error: \(error.errorDescription ?? "No description")")
 
+            #if JN_FIRST_SESSION_REVIEW
+            if isPairingReview { return }
+            #endif
             let key = analyticsErrorKey(error)
             Analytics.capture("error_occurred", props: [
                 "timestamp": Date().timeIntervalSince1970,
@@ -1057,7 +1238,8 @@
 
         // MARK: - Modes
         func loadModes() {
-            if let data = UserDefaults.standard.data(forKey: "modes") {
+            guard canUseSetup else { return }
+            if let data = local.data(forKey: setupKey("modes")) {
                 do {
                     let decoded = try JSONDecoder().decode([Mode].self, from: data)
                     modes = decoded
@@ -1071,38 +1253,44 @@
         }
 
         func saveModes() {
+            guard canUseSetup else { return }
             if let data = try? JSONEncoder().encode(modes) {
-                UserDefaults.standard.set(data, forKey: "modes")
+                local.set(data, forKey: setupKey("modes"))
             }
         }
 
         func saveSelectedMode() {
-            guard let selectedMode else { return }
-            UserDefaults.standard.set(selectedMode.id.uuidString, forKey: selectedModeKey)
-            UserDefaults.standard.set(selectedMode.name, forKey: "selectedModeName")
+            guard canUseSetup, let selectedMode else { return }
+            local.set(selectedMode.id.uuidString, forKey: selectedModeKey)
+            local.set(selectedMode.name, forKey: setupKey("selectedModeName"))
 
             if !isAppsBlocked && !isRestoring {
-                JNShared.suite.set(selectedMode.id.uuidString, forKey: SharedKeys.preferredModeIdKey)
-                JNShared.suite.synchronize()
+                baseStore.sharedDefaults.set(selectedMode.id.uuidString, forKey: SharedKeys.preferredModeIdKey)
+                baseStore.sharedDefaults.synchronize()
                 lastLocalModeChangeAt = Date()
             }
         }
 
+        var persistedSelection: Mode? {
+            guard canUseSetup, let savedID = local.string(forKey: selectedModeKey) else { return nil }
+            return modes.first(where: { $0.id.uuidString == savedID })
+        }
+
         func loadSelectedMode() {
-            if let prefStr = JNShared.suite.string(forKey: SharedKeys.preferredModeIdKey),
+            guard canUseSetup else { return }
+            if let prefStr = baseStore.sharedDefaults.string(forKey: SharedKeys.preferredModeIdKey),
                let prefId = UUID(uuidString: prefStr),
                let pref = modes.first(where: { $0.id == prefId }) {
                 selectedMode = pref
                 return
             }
             // 1) Try by persisted UUID
-            if let savedID = UserDefaults.standard.string(forKey: selectedModeKey),
-               let mode = modes.first(where: { $0.id.uuidString == savedID }) {
+            if let mode = persistedSelection {
                 selectedMode = mode
                 return
             }
             // 2) Fallback by name
-            let savedName = UserDefaults.standard.string(forKey: "selectedModeName")
+            let savedName = local.string(forKey: setupKey("selectedModeName"))
             if let name = savedName,
                let byName = modes.first(where: { $0.name == name }) {
                 selectedMode = byName
@@ -1114,7 +1302,7 @@
             }
             // Persist name for future name-based fallback
             if let sm = selectedMode {
-                UserDefaults.standard.set(sm.name, forKey: "selectedModeName")
+                local.set(sm.name, forKey: setupKey("selectedModeName"))
             }
         }
 
@@ -1172,8 +1360,8 @@
                 selectedMode = modes[min(index, modes.count - 1)]
             } else {
                 selectedMode = nil
-                UserDefaults.standard.removeObject(forKey: selectedModeKey)
-                UserDefaults.standard.removeObject(forKey: "selectedModeName")
+                local.removeObject(forKey: selectedModeKey)
+                local.removeObject(forKey: setupKey("selectedModeName"))
                 sharedDefaults.removeObject(forKey: SharedKeys.preferredModeIdKey)
             }
         }

@@ -28,10 +28,17 @@ struct JustNoiseApp: App {
     @AppStorage(LocalAccountDataCleaner.cleanupFallbackDefaultsKey)
     private var hasAccountCleanupFallback = false
 
+    #if JN_FIRST_SESSION_REVIEW
+    @State private var replayBeforeSignIn = false
+    @State private var showWelcomePreview = ProcessInfo.processInfo.arguments.contains("--review-welcome")
+    #endif
     @State private var showPasswordUpdate = false
     @State private var resetToken: String?
     @State private var accountCleanupError: String?
     @State private var isRetryingAccountCleanup = false
+    @State private var needsSessionRecovery = false
+    @State private var workspaceUnavailable = false
+    private let upgradeOwner: UUID?
 
     init() {
         LegacyReminderCleanup.cancelPending()
@@ -58,7 +65,9 @@ struct JustNoiseApp: App {
             config: config,
             accountCleanupPending: accountCleanupPending
         )
-        let cachedOwner = SupabaseManager.shared.client.auth.currentSession?.user.id.uuidString
+        let cachedID = SupabaseManager.shared.client.auth.currentSession?.user.id
+        let cachedOwner = cachedID?.uuidString
+        upgradeOwner = FocusWorkspace.continuingOwner(cached: cachedID, scheduler: ScheduledStartQueue.shared?.owner)
         if case .started = analyticsState {
             let sdk = PostHogSDK.shared
             let previous = sdk.getDistinctId()
@@ -75,24 +84,29 @@ struct JustNoiseApp: App {
 
     @Environment(\.scenePhase) private var scenePhase
 
-    private var startupSplash: some View {
-        Color.black.ignoresSafeArea()
-            .overlay {
-                Image(decorative: "Justnoise_logo_nav")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 25)
-            }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+    private var launchPhase: LaunchReveal.Phase {
+        if accountCleanupError != nil || workspaceUnavailable || hasAccountCleanupFallback ||
+            needsSessionRecovery || showPasswordUpdate { return .bypass }
+        guard nfcViewModel.isHydrated else { return .waiting }
+        guard hasCompletedOnboarding && nfcViewModel.isActivated else { return .ready }
+        switch authSessionStore.state {
+        case .resolving: return .waiting
+        case .signedOut: return nfcViewModel.isAppsBlocked ? .bypass : .ready
+        case .signedIn(let account): return nfcViewModel.historyOwner == account.id ? .ready : .waiting
+        }
     }
 
     var body: some Scene {
         WindowGroup {
-            Group {
-
+            ZStack {
                 if let accountCleanupError {
                     accountCleanupGate(message: accountCleanupError)
+                } else if workspaceUnavailable {
+                    VStack(spacing: 20) {
+                        Text("Your focus settings couldn’t be loaded.")
+                        Button("Try again") { openWorkspace() }
+                        if nfcViewModel.isAppsBlocked { sessionRecoveryActions }
+                    }
                 } else if hasAccountCleanupFallback && nfcViewModel.isHydrated {
                     accountCleanupGate(
                         message: "Account cleanup must finish before JustNoise can continue."
@@ -105,38 +119,56 @@ struct JustNoiseApp: App {
                                     .foregroundStyle(.white)
                             }
                         } else {
-                            startupSplash
+                            LaunchSurface()
                         }
                     }
-                    .task {
+                    .task(id: authSessionStore.state) {
                         await prepareAccountDataForUse()
                     }
 
-                } else if !hasCompletedOnboarding {
+                } else if !hasCompletedOnboarding || !nfcViewModel.isActivated {
                     OnboardingView()
                         .environmentObject(nfcViewModel)
                         .environmentObject(subscriptionManager)
-
-                } else if !nfcViewModel.isActivated {
-                    NFCActivationView()
-                        .environmentObject(nfcViewModel)
-                        .environmentObject(subscriptionManager)
+                        #if JN_FIRST_SESSION_REVIEW
+                        .onAppear { OnboardingReviewLaunch.requested = false }
+                        #endif
 
                 } else if authSessionStore.state == .resolving {
-                    startupSplash
+                    LaunchSurface()
 
                 } else if authSessionStore.state == .signedOut {
                     NavigationView {
                         SignInView(isInitialSetup: pendingSetup)
                             .environmentObject(subscriptionManager)
                     }
-                    // Schedules can still fire while signed out. Keep recovery independent of login.
+                    #if JN_FIRST_SESSION_REVIEW
+                    .onAppear {
+                        if OnboardingReviewLaunch.requested && pendingSetup && !nfcViewModel.isAppsBlocked {
+                            replayBeforeSignIn = true
+                        }
+                        OnboardingReviewLaunch.requested = false
+                    }
+                    .fullScreenCover(isPresented: $replayBeforeSignIn) {
+                        ReviewIntroduction { replayBeforeSignIn = false }
+                            .overlay(alignment: .topTrailing) {
+                                Button("Close onboarding preview", systemImage: "xmark") {
+                                    replayBeforeSignIn = false
+                                }
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .padding(.trailing, 20)
+                                .tint(.white)
+                            }
+                    }
+                    .onChange(of: nfcViewModel.isAppsBlocked) { _, blocked in
+                        if blocked { replayBeforeSignIn = false }
+                    }
+                    #endif
+                    // A session may still be running if authentication expired.
                     .safeAreaInset(edge: .bottom) {
                         if nfcViewModel.isAppsBlocked {
-                            EmergencyUnzapButton(showTitle: true)
-                                .environmentObject(nfcViewModel)
-                                .buttonStyle(.bordered)
-                                .tint(.white)
+                            sessionRecoveryActions
                         }
                     }
                     .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
@@ -147,15 +179,23 @@ struct JustNoiseApp: App {
                     }
 
                 } else if let account = authSessionStore.state.authenticatedAccount {
-                    if nfcViewModel.historyOwner == account.id {
+                    if needsSessionRecovery {
+                        VStack(spacing: 24) {
+                            Text("End the current session to switch accounts.")
+                                .multilineTextAlignment(.center)
+                            sessionRecoveryActions
+                        }
+                        .padding(32)
+                    } else if nfcViewModel.historyOwner == account.id {
                         AuthenticatedContainerView(account: account)
                             .id(account.id)
                             .environmentObject(nfcViewModel)
                             .environmentObject(subscriptionManager)
                     } else {
-                        startupSplash
+                        LaunchSurface()
                     }
                 }
+                LaunchReveal(phase: launchPhase)
             }
             .preferredColorScheme(.dark)
             .onAppear {
@@ -178,17 +218,38 @@ struct JustNoiseApp: App {
                         PostHogSDK.shared.reset()
                     }
                 }
-                nfcViewModel.selectHistoryOwner(owner)
+                guard nfcViewModel.isHydrated, !LocalAccountDataCleaner().hasPendingCleanup else { return }
+                openWorkspace()
+            }
+            .onChange(of: nfcViewModel.isAppsBlocked) { _, blocked in
+                if needsSessionRecovery && !blocked { openWorkspace() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                Task { await prepareAccountDataForUse() }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .active else { return }
-                guard LocalAccountDataCleaner().hasPendingCleanup == false else { return }
+                guard UIApplication.shared.isProtectedDataAvailable,
+                      !LocalAccountDataCleaner().hasPendingCleanup else { return }
 
-                if !nfcViewModel.isHydrated {
-                    nfcViewModel.hydrateOnLaunch()
+                guard nfcViewModel.isHydrated else {
+                    Task { await prepareAccountDataForUse() }
+                    return
                 }
+                if authSessionStore.state.authenticatedAccount?.id != nfcViewModel.historyOwner {
+                    openWorkspace()
+                }
+                guard !workspaceUnavailable, authSessionStore.state != .resolving else { return }
                 Task { await nfcViewModel.foregroundResync() }
             }
+            #if JN_FIRST_SESSION_REVIEW
+            .fullScreenCover(isPresented: $showWelcomePreview) {
+                WelcomeScreenPreview()
+            }
+            .onChange(of: showPasswordUpdate) { _, requested in
+                if requested { showWelcomePreview = false }
+            }
+            #endif
             .fullScreenCover(isPresented: $showPasswordUpdate, onDismiss: { resetToken = nil }) {
                 PasswordUpdateView(token: resetToken)
                     .id(resetToken)
@@ -213,6 +274,60 @@ struct JustNoiseApp: App {
     }
 
     @MainActor
+    private var sessionRecoveryActions: some View {
+        VStack(spacing: 12) {
+            Button("Scan to end session") { nfcViewModel.startScanning(purpose: .sessionToggle) }
+                .buttonStyle(.borderedProminent)
+            EmergencyUnzapButton(showTitle: true)
+        }
+        .environmentObject(nfcViewModel)
+        .alert(item: $nfcViewModel.activeAlert) { alert in
+            switch alert {
+            case .error(let item):
+                return Alert(title: item.title, message: item.message,
+                             dismissButton: .default(Text("OK"), action: item.dismissAction))
+            }
+        }
+    }
+
+    @MainActor
+    private func openWorkspace() {
+        guard authSessionStore.state != .resolving, UIApplication.shared.isProtectedDataAvailable,
+              !LocalAccountDataCleaner().hasPendingCleanup else { return }
+        let owner = authSessionStore.state.authenticatedAccount?.id
+        let shared = JNShared.suite
+        guard FocusWorkspace.prepareUpgrade(launchOwner: upgradeOwner, signedIn: owner,
+                                             local: .standard, shared: shared) else {
+            // An actual storage failure must never leave a session stuck behind
+            // the retry screen. Recovery needs the timer and activation only.
+            nfcViewModel.selectHistoryOwner(nil)
+            nfcViewModel.loadActivationStatus()
+            nfcViewModel.restoreBlockingState(from: shared)
+            needsSessionRecovery = nfcViewModel.isAppsBlocked
+            workspaceUnavailable = true
+            return
+        }
+        workspaceUnavailable = false
+        let change = FocusSessionTransition.coordinated(in: shared) {
+            FocusWorkspace.beginTransition(to: owner, in: shared)
+        }
+        if change == .replace {
+            DeviceActivityBridge.quiesceForAccountDeletion()
+            FocusWorkspace.finishTransition(to: owner, in: shared)
+        }
+        // Never attach a previous user's running session to a different UUID.
+        // Keep physical restrictions and recovery available through auth expiry.
+        needsSessionRecovery = change == .recover
+        nfcViewModel.selectHistoryOwner(needsSessionRecovery ? nil : owner)
+        if !nfcViewModel.isHydrated { nfcViewModel.hydrateOnLaunch() }
+        nfcViewModel.restoreBlockingState(from: shared)
+        if let owner, !needsSessionRecovery, hasCompletedOnboarding, pendingSetup {
+            UserDefaults.standard.set(true, forKey: FocusWorkspace(owner: owner).key(JNOnboarding.pendingKey))
+            pendingSetup = false
+        }
+    }
+
+    @MainActor
     private func prepareAccountDataForUse() async {
         guard isRetryingAccountCleanup == false else { return }
         isRetryingAccountCleanup = true
@@ -221,9 +336,7 @@ struct JustNoiseApp: App {
 
         switch await retryPendingAccountDeletionCleanupIfNeeded() {
         case .notNeeded:
-            if nfcViewModel.isHydrated == false {
-                nfcViewModel.hydrateOnLaunch()
-            }
+            openWorkspace()
         case .completed:
             // Cleanup already reset the in-memory state. Do not rehydrate deleted data.
             break
@@ -301,7 +414,7 @@ struct AuthenticatedContainerView: View {
     @EnvironmentObject var subscriptionManager: SubscriptionManager
 
     var body: some View {
-        ContentView()
+        ContentView(firstZapSession: FirstZapSession(workspace: FocusWorkspace(owner: account.id)))
             .onAppear {
                 DeviceActivityBridge.resumeAfterAccountSignIn()
                 nfcViewModel.resumeAfterAccountSignIn()
